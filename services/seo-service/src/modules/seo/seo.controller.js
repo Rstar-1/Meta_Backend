@@ -20,6 +20,14 @@ const revertRecord = (body) => {
     obj.schemaData = obj.schema;
     delete obj.schema;
   }
+  if (obj._id && typeof obj._id === "string" && !obj._id.match(/^[0-9a-fA-F]{24}$/)) {
+    if (!obj.customId) obj.customId = obj._id;
+    delete obj._id;
+  }
+  if (obj.id && typeof obj.id === "string" && !obj.id.match(/^[0-9a-fA-F]{24}$/)) {
+    if (!obj.customId) obj.customId = obj.id;
+    delete obj.id;
+  }
   return obj;
 };
 

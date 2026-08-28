@@ -21,6 +21,31 @@ app.use(requestId);
 app.use(loggerMiddleware);
 app.use(middleware.rateLimiter);
 
+import path from "path";
+import fs from "fs";
+
+const getUploadDir = () => {
+  let current = process.cwd();
+  while (current && current !== path.parse(current).root) {
+    if (fs.existsSync(path.join(current, "services")) && fs.existsSync(path.join(current, "shared"))) {
+      const rootUploads = path.join(current, "uploads");
+      if (!fs.existsSync(rootUploads)) fs.mkdirSync(rootUploads, { recursive: true });
+      return rootUploads;
+    }
+    current = path.dirname(current);
+  }
+  const fallback = path.join(process.cwd(), "uploads");
+  if (!fs.existsSync(fallback)) fs.mkdirSync(fallback, { recursive: true });
+  return fallback;
+};
+
+const uploadDir = getUploadDir();
+app.use("/uploads", express.static(uploadDir));
+app.use("/uploads", express.static(path.join(uploadDir, "../services/user-service/uploads")));
+app.use("/uploads", express.static(path.join(uploadDir, "../services/product-service/uploads")));
+app.use("/uploads", express.static(path.join(uploadDir, "../services/blog-service/uploads")));
+app.use("/uploads", express.static(path.join(uploadDir, "../services/cms-service/uploads")));
+
 /* routes */
 app.use("/", routes);
 

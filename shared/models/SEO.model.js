@@ -2,9 +2,10 @@ import mongoose from "mongoose";
 
 const seoSchema = new mongoose.Schema(
   {
-    _id: {
+    customId: {
       type: String,
-      required: true,
+      trim: true,
+      index: true,
     },
     pageName: {
       type: String,
@@ -18,6 +19,11 @@ const seoSchema = new mongoose.Schema(
       trim: true,
     },
     status: {
+      type: String,
+      enum: ["Published", "Draft"],
+      default: "Published",
+    },
+    isActive: {
       type: Boolean,
       default: true,
     },
@@ -85,5 +91,26 @@ const seoSchema = new mongoose.Schema(
     versionKey: false,
   }
 );
+
+seoSchema.pre("validate", async function () {
+  if (!this.customId || !this.customId.match(/^SEO-\d+$/i)) {
+    const SEOModel = this.constructor || mongoose.model("SEO");
+    const records = await SEOModel.find({}, { customId: 1, _id: 1 }).lean();
+    let maxNum = 0;
+    records.forEach((r) => {
+      if (r.customId) {
+        const match = r.customId.match(/SEO-(\d+)/i);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (!isNaN(num) && num > maxNum) {
+            maxNum = num;
+          }
+        }
+      }
+    });
+    const nextNum = maxNum + 1;
+    this.customId = `SEO-${String(nextNum).padStart(3, "0")}`;
+  }
+});
 
 export default mongoose.model("SEO", seoSchema);

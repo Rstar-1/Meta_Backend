@@ -27,7 +27,7 @@ router.post(
   "/",
   authMiddleware,
   checkPermission("CATEGORY_CREATE"),
-  upload.single("icon"),
+  upload.fields([{ name: "image", maxCount: 1 }, { name: "icon", maxCount: 1 }]),
   uploadErrorHandler,
   createCategory
 );
@@ -36,7 +36,7 @@ router.put(
   "/:id",
   authMiddleware,
   checkPermission("CATEGORY_UPDATE"),
-  upload.single("icon"),
+  upload.fields([{ name: "image", maxCount: 1 }, { name: "icon", maxCount: 1 }]),
   uploadErrorHandler,
   updateCategory
 );

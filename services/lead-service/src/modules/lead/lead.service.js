@@ -2,11 +2,20 @@ import { models } from "../../../../../shared/index.js";
 const { Lead, User } = models;
 import mongoose from "mongoose";
 
+export const transformLeadDoc = (doc) => {
+  if (!doc) return doc;
+  const obj = typeof doc.toObject === "function" ? doc.toObject() : { ...doc };
+  obj.customId = obj.customId || obj.id;
+  obj.id = obj.customId || obj.id;
+  obj.isActive = obj.isActive !== undefined ? obj.isActive : true;
+  return obj;
+};
+
 /**
  * Get leads with optional filter & search
  */
 export const getLeads = async (query = {}) => {
-  const filter = { isDeleted: false };
+  const filter = { isDeleted: { $ne: true } };
 
   if (query.status) {
     filter.status = query.status;
@@ -15,6 +24,7 @@ export const getLeads = async (query = {}) => {
   if (query.search) {
     const searchRegex = new RegExp(query.search, "i");
     const orConditions = [
+      { customId: searchRegex },
       { id: searchRegex },
       { company: searchRegex },
       { mobile: searchRegex },
@@ -29,7 +39,8 @@ export const getLeads = async (query = {}) => {
   }
 
   // Sort by newest leads first
-  return await Lead.find(filter).sort({ createdAt: -1 });
+  const leads = await Lead.find(filter).sort({ createdAt: -1 });
+  return leads.map(transformLeadDoc);
 };
 
 /**
@@ -37,16 +48,52 @@ export const getLeads = async (query = {}) => {
  */
 export const getLeadById = async (id) => {
   const query = mongoose.Types.ObjectId.isValid(id)
-    ? { _id: id, isDeleted: false }
-    : { id: id, isDeleted: false };
-  return await Lead.findOne(query);
+    ? { _id: id, isDeleted: { $ne: true } }
+    : { $or: [{ customId: id }, { id: id }], isDeleted: { $ne: true } };
+  const lead = await Lead.findOne(query);
+  return transformLeadDoc(lead);
+};
+
+const cleanLeadPayload = (data) => {
+  if (!data) return {};
+  const payload = { ...data };
+
+  // Remove invalid _id or id strings that are not valid ObjectIds
+  if (payload._id && typeof payload._id === "string" && !payload._id.match(/^[0-9a-fA-F]{24}$/)) {
+    if (!payload.customId && payload._id.match(/^ENQ-\d+$/i)) payload.customId = payload._id;
+    delete payload._id;
+  }
+  if (payload.id && typeof payload.id === "string" && !payload.id.match(/^[0-9a-fA-F]{24}$/)) {
+    if (!payload.customId && payload.id.match(/^ENQ-\d+$/i)) payload.customId = payload.id;
+    delete payload.id;
+  }
+  if (payload.customId && !payload.customId.match(/^ENQ-\d+$/i)) {
+    delete payload.customId;
+  }
+
+  // Handle common field alias mappings from frontends
+  if (!payload.company && (payload.name || payload.fullname || payload.clientName)) {
+    payload.company = payload.name || payload.fullname || payload.clientName;
+  }
+  if (!payload.mobile && (payload.phone || payload.contact || payload.phoneNumber)) {
+    payload.mobile = payload.phone || payload.contact || payload.phoneNumber;
+  }
+  if (!payload.location && (payload.address || payload.city || payload.state || payload.country)) {
+    payload.location = payload.address || payload.city || payload.state || payload.country;
+  }
+  if (!payload.enquiry && (payload.message || payload.query || payload.description || payload.notes || payload.subject || payload.details)) {
+    payload.enquiry = payload.message || payload.query || payload.description || payload.notes || payload.subject || payload.details;
+  }
+
+  return payload;
 };
 
 /**
  * Create a new lead
  */
 export const createLead = async (data, userToken = null) => {
-  let createdBy = data.createdBy;
+  const cleanData = cleanLeadPayload(data);
+  let createdBy = cleanData.createdBy;
 
   // 1. If explicit createdBy provided and it is a valid ObjectId, use it
   if (createdBy && mongoose.Types.ObjectId.isValid(createdBy)) {
@@ -82,29 +129,37 @@ export const createLead = async (data, userToken = null) => {
     }
   }
 
-  return await Lead.create({
-    ...data,
+  delete cleanData._id;
+  delete cleanData.id;
+
+  const lead = await Lead.create({
+    ...cleanData,
     createdBy,
   });
+  return transformLeadDoc(lead);
 };
 
 /**
  * Update an existing lead (supports both MongoDB ObjectId and unique ENQ-XXXX ID)
  */
 export const updateLead = async (id, data) => {
-  const updateData = { ...data };
+  const updateData = cleanLeadPayload(data);
+  delete updateData._id;
+  delete updateData.id;
+
   if (updateData.createdBy && !mongoose.Types.ObjectId.isValid(updateData.createdBy)) {
     delete updateData.createdBy;
   }
 
   const query = mongoose.Types.ObjectId.isValid(id)
-    ? { _id: id, isDeleted: false }
-    : { id: id, isDeleted: false };
-  return await Lead.findOneAndUpdate(
+    ? { _id: id, isDeleted: { $ne: true } }
+    : { $or: [{ customId: id }, { id: id }], isDeleted: { $ne: true } };
+  const lead = await Lead.findOneAndUpdate(
     query,
     { $set: updateData },
     { new: true, runValidators: true }
   );
+  return transformLeadDoc(lead);
 };
 
 /**
@@ -112,11 +167,12 @@ export const updateLead = async (id, data) => {
  */
 export const deleteLead = async (id) => {
   const query = mongoose.Types.ObjectId.isValid(id)
-    ? { _id: id, isDeleted: false }
-    : { id: id, isDeleted: false };
-  return await Lead.findOneAndUpdate(
+    ? { _id: id, isDeleted: { $ne: true } }
+    : { $or: [{ customId: id }, { id: id }], isDeleted: { $ne: true } };
+  const lead = await Lead.findOneAndUpdate(
     query,
     { $set: { isDeleted: true } },
     { new: true }
   );
+  return transformLeadDoc(lead);
 };

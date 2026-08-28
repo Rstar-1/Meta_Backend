@@ -1,5 +1,5 @@
 import { models } from "../../../../../shared/index.js";
-const { Blog, BlogCategory } = models;
+const { Blog, Category, BlogCategory } = models;
 
 export const generateCustomBlogId = async () => {
   const blogs = await Blog.find({}, { customId: 1 }).lean();
@@ -46,10 +46,10 @@ export const generateSchemaPosting = (blog) => {
   return {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
-    "headline": blog.title,
+    "headline": blog.name || blog.title,
     "image": blog.image || (blog.images && blog.images[0]) || "",
-    "datePublished": blog.datePublished,
-    "dateModified": blog.dateModified || blog.datePublished,
+    "datePublished": blog.createdAt || blog.datePublished || new Date(),
+    "dateModified": blog.updatedAt || blog.dateModified || blog.createdAt || new Date(),
     "author": {
       "@type": "Person",
       "name": authorName,
@@ -89,7 +89,7 @@ export const generateSchemaBreadcrumb = (blog) => {
       {
         "@type": "ListItem",
         "position": 3,
-        "name": blog.title,
+        "name": blog.name || blog.title,
         "item": blog.shareLink || `https://www.ashmitaenterprises.co.in/blog-detail/${blog.slug || blog.customId || blog._id}`,
       },
     ],
@@ -100,6 +100,27 @@ export const transformBlogDoc = (doc) => {
   if (!doc) return null;
   const obj = doc.toObject ? doc.toObject() : { ...doc };
   obj.id = obj.customId || obj._id;
+  obj.name = obj.name || obj.title;
+  obj.title = obj.name || obj.title;
+  if (obj.content && Array.isArray(obj.content.sections)) {
+    obj.content.sections = obj.content.sections.map((sec, i) => {
+      const sectionObj = { ...sec };
+      sectionObj.customId = sectionObj.customId || sectionObj.id || `sec-${i + 1}`;
+      delete sectionObj.id;
+      return sectionObj;
+    });
+  }
+  if (obj.categoryId && typeof obj.categoryId === "object" && obj.categoryId.name) {
+    obj.category = obj.categoryId.name;
+  }
+  if (Array.isArray(obj.reviews)) {
+    obj.reviews = obj.reviews.map((rev) => ({
+      ...rev,
+      customId: rev.customId || (rev._id ? `rev-${rev._id.toString().slice(-4)}` : "rev-000"),
+      isActive: rev.isActive !== undefined ? rev.isActive : true,
+      isDeleted: rev.isDeleted !== undefined ? rev.isDeleted : false,
+    }));
+  }
   obj.blogPostingSchema = generateSchemaPosting(obj);
   obj.breadcrumbSchema = generateSchemaBreadcrumb(obj);
   return obj;
@@ -126,6 +147,7 @@ export const getBlogs = async (query = {}) => {
   if (searchTerm) {
     const searchRegex = new RegExp(searchTerm, "i");
     filter.$or = [
+      { name: searchRegex },
       { title: searchRegex },
       { summary: searchRegex },
       { description: searchRegex },
@@ -141,9 +163,10 @@ export const getBlogs = async (query = {}) => {
 
   const total = await Blog.countDocuments(filter);
   const blogs = await Blog.find(filter)
+    .populate("categoryId", "name slug icon description count")
     .populate("createdBy", "name email avatar role")
     .populate("reviews.createdBy", "name avatar")
-    .sort({ datePublished: -1, createdAt: -1 })
+    .sort({ createdAt: -1 })
     .skip(skip)
     .limit(limit);
 
@@ -162,6 +185,7 @@ export const getBlogs = async (query = {}) => {
 
 export const getBlogBySlug = async (slug) => {
   const blog = await Blog.findOne({ slug, isDeleted: false })
+    .populate("categoryId", "name slug icon description count")
     .populate("createdBy", "name email avatar role")
     .populate("reviews.createdBy", "name avatar");
 
@@ -177,7 +201,7 @@ export const getBlogBySlug = async (slug) => {
     isActive: true,
   })
     .populate("createdBy", "name email avatar role")
-    .sort({ datePublished: -1 })
+    .sort({ createdAt: -1 })
     .limit(3);
 
   formatted.relatedPosts = related.map(transformBlogDoc);
@@ -188,11 +212,13 @@ export const getBlogById = async (id) => {
   let blog = null;
   if (id.match(/^[0-9a-fA-F]{24}$/)) {
     blog = await Blog.findOne({ _id: id, isDeleted: false })
+      .populate("categoryId", "name slug icon description count")
       .populate("createdBy", "name email avatar role")
       .populate("reviews.createdBy", "name avatar");
   }
   if (!blog) {
     blog = await Blog.findOne({ customId: id, isDeleted: false })
+      .populate("categoryId", "name slug icon description count")
       .populate("createdBy", "name email avatar role")
       .populate("reviews.createdBy", "name avatar");
   }
@@ -200,35 +226,102 @@ export const getBlogById = async (id) => {
   return transformBlogDoc(blog);
 };
 
+const normalizeContentSections = (data) => {
+  if (data && data.content && Array.isArray(data.content.sections)) {
+    data.content.sections = data.content.sections.map((sec, i) => {
+      const sectionObj = { ...sec };
+      sectionObj.customId = sectionObj.customId || sectionObj.id || `sec-${i + 1}`;
+      delete sectionObj.id;
+      return sectionObj;
+    });
+  }
+};
+
 export const createBlog = async (data) => {
+  if (!data.name && data.title) {
+    data.name = data.title;
+  }
+  if (!data.title && data.name) {
+    data.title = data.name;
+  }
   if (!data.customId || !data.customId.match(/^BLOG-\d+$/i)) {
     data.customId = await generateCustomBlogId();
   }
+  normalizeContentSections(data);
   data.readTime = calculateReadTime(data);
 
-  const blog = await Blog.create(data);
+  let catIdToUse = data.categoryId;
+  const categoryName = data.category || (typeof data.categoryId === "string" && !data.categoryId.match(/^[0-9a-fA-F]{24}$/) ? data.categoryId : null);
 
-  if (data.category) {
-    const slug = data.category.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
-    await BlogCategory.findOneAndUpdate(
-      { name: new RegExp(`^${data.category}$`, "i") },
+  if (categoryName) {
+    const slug = categoryName.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
+    let catDoc = await BlogCategory.findOneAndUpdate(
+      { name: new RegExp(`^${categoryName}$`, "i") },
       {
-        $setOnInsert: { name: data.category, slug },
+        $setOnInsert: { name: categoryName, slug },
         $inc: { count: 1 },
       },
-      { upsert: true }
+      { upsert: true, new: true }
     );
+    if (!catDoc) {
+      catDoc = await Category.findOneAndUpdate(
+        { name: new RegExp(`^${categoryName}$`, "i") },
+        {
+          $setOnInsert: { name: categoryName, slug },
+          $inc: { count: 1 },
+        },
+        { upsert: true, new: true }
+      );
+    }
+    if (catDoc) {
+      catIdToUse = catDoc._id;
+    }
+  } else if (catIdToUse && typeof catIdToUse === "string" && catIdToUse.match(/^[0-9a-fA-F]{24}$/)) {
+    await Category.findByIdAndUpdate(catIdToUse, { $inc: { count: 1 } });
+    await BlogCategory.findByIdAndUpdate(catIdToUse, { $inc: { count: 1 } });
   }
 
+  if (catIdToUse) {
+    data.categoryId = catIdToUse;
+  }
+
+  const blog = await Blog.create(data);
   return transformBlogDoc(blog);
 };
 
 export const updateBlog = async (id, data) => {
+  if (!data.name && data.title) {
+    data.name = data.title;
+  }
+  if (!data.title && data.name) {
+    data.title = data.name;
+  }
   let query = { isDeleted: false };
   if (id.match(/^[0-9a-fA-F]{24}$/)) {
     query._id = id;
   } else {
     query.customId = id;
+  }
+  normalizeContentSections(data);
+
+  if (data.category && !data.categoryId) {
+    const categoryName = data.category;
+    const slug = categoryName.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
+    let catDoc = await Category.findOneAndUpdate(
+      { name: new RegExp(`^${categoryName}$`, "i") },
+      { $setOnInsert: { name: categoryName, slug } },
+      { upsert: true, new: true }
+    );
+    if (!catDoc) {
+      catDoc = await BlogCategory.findOneAndUpdate(
+        { name: new RegExp(`^${categoryName}$`, "i") },
+        { $setOnInsert: { name: categoryName, slug } },
+        { upsert: true, new: true }
+      );
+    }
+    if (catDoc) {
+      data.categoryId = catDoc._id;
+    }
   }
 
   if (data.summary !== undefined || data.description !== undefined || data.content !== undefined) {
@@ -240,6 +333,7 @@ export const updateBlog = async (id, data) => {
   }
 
   const blog = await Blog.findOneAndUpdate(query, { $set: data }, { new: true, runValidators: true })
+    .populate("categoryId", "name slug icon description count")
     .populate("createdBy", "name email avatar role")
     .populate("reviews.createdBy", "name avatar");
 
@@ -258,14 +352,35 @@ export const deleteBlog = async (id) => {
   const blog = await Blog.findOneAndUpdate(query, { $set: { isDeleted: true } }, { new: true });
   if (!blog) return null;
 
-  if (blog.category) {
-    await BlogCategory.updateOne(
-      { name: new RegExp(`^${blog.category}$`, "i"), count: { $gt: 0 } },
-      { $inc: { count: -1 } }
-    );
+  if (blog.categoryId) {
+    await Category.findByIdAndUpdate(blog.categoryId, { $inc: { count: -1 } });
+    await BlogCategory.findByIdAndUpdate(blog.categoryId, { $inc: { count: -1 } });
   }
 
   return blog;
+};
+
+export const generateCustomReviewId = async () => {
+  const blogs = await Blog.find({}, { reviews: 1 }).lean();
+  let maxNum = 0;
+  blogs.forEach((b) => {
+    if (Array.isArray(b.reviews)) {
+      b.reviews.forEach((r) => {
+        if (r.customId) {
+          const match = r.customId.match(/rev-(\d+)/i);
+          if (match) {
+            const num = parseInt(match[1], 10);
+            if (!isNaN(num) && num > maxNum) {
+              maxNum = num;
+            }
+          }
+        }
+      });
+    }
+  });
+  const nextNum = maxNum + 1;
+  const padded = nextNum.toString().padStart(3, "0");
+  return `rev-${padded}`;
 };
 
 export const addReview = async (blogId, userId, reviewData) => {
@@ -276,10 +391,15 @@ export const addReview = async (blogId, userId, reviewData) => {
     query.customId = blogId;
   }
 
+  const customId = reviewData.customId || (await generateCustomReviewId());
+
   const review = {
+    customId,
     createdBy: userId,
     comment: reviewData.comment,
     rating: Number(reviewData.rating),
+    isActive: reviewData.isActive !== undefined ? reviewData.isActive : true,
+    isDeleted: false,
   };
 
   const blog = await Blog.findOneAndUpdate(
@@ -302,9 +422,15 @@ export const deleteReview = async (blogId, reviewId, userId) => {
     query.customId = blogId;
   }
 
+  const isObjectId = Boolean(reviewId.match(/^[0-9a-fA-F]{24}$/));
+  const pullFilter = isObjectId ? { _id: reviewId } : { customId: reviewId };
+  if (userId) {
+    pullFilter.createdBy = userId;
+  }
+
   const blog = await Blog.findOneAndUpdate(
     query,
-    { $pull: { reviews: { _id: reviewId, createdBy: userId } } },
+    { $pull: { reviews: pullFilter } },
     { new: true }
   )
     .populate("createdBy", "name email avatar role")

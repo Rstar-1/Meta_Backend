@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { sanitizeImagePath } from "../utils/imageSanitizer.js";
 
 const customFieldSchema = new mongoose.Schema(
   {
@@ -23,7 +24,7 @@ const cmsSchema = new mongoose.Schema(
       trim: true,
       index: true,
     },
-    title: {
+    name: {
       type: String,
       required: true,
       trim: true,
@@ -48,10 +49,12 @@ const cmsSchema = new mongoose.Schema(
     image: {
       type: String,
       default: "",
+      set: sanitizeImagePath,
     },
     images: [
       {
         type: String,
+        set: sanitizeImagePath,
       },
     ],
     customFields: [customFieldSchema],
@@ -79,8 +82,12 @@ const cmsSchema = new mongoose.Schema(
 );
 
 cmsSchema.pre("validate", function () {
-  if (this.title && !this.slug) {
-    this.slug = this.title
+  if (!this.name && this.title) {
+    this.name = this.title;
+  }
+  const cmsName = this.name || this.title;
+  if (cmsName && !this.slug) {
+    this.slug = cmsName
       .toLowerCase()
       .trim()
       .replace(/[^\w\s-]/g, "")

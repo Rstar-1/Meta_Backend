@@ -1,20 +1,55 @@
 import { models } from "../../../../../shared/index.js";
 const { SEO } = models;
 
+export const transformSeoDoc = (doc) => {
+  if (!doc) return doc;
+  const obj = typeof doc.toObject === "function" ? doc.toObject() : { ...doc };
+  obj.customId = obj.customId || obj.id || obj._id;
+  obj.id = obj.customId || obj._id;
+  obj.isActive = obj.isActive !== undefined ? obj.isActive : true;
+  if (typeof obj.status === "boolean") {
+    obj.status = obj.status ? "Published" : "Draft";
+  } else if (!obj.status) {
+    obj.status = "Published";
+  }
+  return obj;
+};
+
+const buildSeoQuery = (id) => {
+  const isMongoId = Boolean(id && typeof id === "string" && id.match(/^[0-9a-fA-F]{24}$/));
+  if (isMongoId) {
+    return { _id: id, isDeleted: false };
+  }
+  return {
+    isDeleted: false,
+    $or: [{ customId: id }, { _id: id }]
+  };
+};
+
 export const getSEORecords = async (query = {}) => {
   const filter = { isDeleted: false };
   if (query.status !== undefined) {
-    filter.status = query.status === "true";
+    if (query.status === "true" || query.status === "false") {
+      filter.isActive = query.status === "true";
+    } else {
+      filter.status = new RegExp(`^${query.status}$`, "i");
+    }
   }
-  return await SEO.find(filter).sort({ priority: 1 });
+  if (query.isActive !== undefined) {
+    filter.isActive = query.isActive === "true" || query.isActive === true;
+  }
+  const records = await SEO.find(filter).sort({ priority: 1 });
+  return records.map(transformSeoDoc);
 };
 
 export const getSEORecordByRoute = async (route) => {
-  return await SEO.findOne({ route, isDeleted: false });
+  const record = await SEO.findOne({ route, isDeleted: false });
+  return transformSeoDoc(record);
 };
 
 export const getSEORecordById = async (id) => {
-  return await SEO.findOne({ _id: id, isDeleted: false });
+  const record = await SEO.findOne(buildSeoQuery(id));
+  return transformSeoDoc(record);
 };
 
 const calculateSeoScore = (data) => {
@@ -68,32 +103,66 @@ const calculateSeoScore = (data) => {
   return Math.min(100, score);
 };
 
+const cleanSeoPayload = (data) => {
+  const payload = { ...data };
+  if (payload._id && typeof payload._id === "string" && !payload._id.match(/^[0-9a-fA-F]{24}$/)) {
+    if (!payload.customId && payload._id.match(/^SEO-\d+$/i)) payload.customId = payload._id;
+    delete payload._id;
+  }
+  if (payload.id && typeof payload.id === "string" && !payload.id.match(/^[0-9a-fA-F]{24}$/)) {
+    if (!payload.customId && payload.id.match(/^SEO-\d+$/i)) payload.customId = payload.id;
+    delete payload.id;
+  }
+  if (payload.customId && !payload.customId.match(/^SEO-\d+$/i)) {
+    delete payload.customId;
+  }
+  return payload;
+};
+
 export const createSEORecord = async (data) => {
-  const score = calculateSeoScore(data);
-  data.analytics = {
+  const cleanData = cleanSeoPayload(data);
+  const score = calculateSeoScore(cleanData);
+  cleanData.analytics = {
     seoScore: score,
     lastUpdated: new Date()
   };
-  return await SEO.create(data);
+
+  if (typeof cleanData.status === "boolean") {
+    cleanData.isActive = cleanData.status;
+    cleanData.status = cleanData.status ? "Published" : "Draft";
+  }
+
+  const record = await SEO.create(cleanData);
+  return transformSeoDoc(record);
 };
 
 export const updateSEORecord = async (id, data) => {
-  const score = calculateSeoScore(data);
-  data.analytics = {
+  const cleanData = cleanSeoPayload(data);
+  delete cleanData._id;
+  const score = calculateSeoScore(cleanData);
+  cleanData.analytics = {
     seoScore: score,
     lastUpdated: new Date()
   };
-  return await SEO.findOneAndUpdate(
-    { _id: id, isDeleted: false },
-    { $set: data },
+
+  if (typeof cleanData.status === "boolean") {
+    cleanData.isActive = cleanData.status;
+    cleanData.status = cleanData.status ? "Published" : "Draft";
+  }
+
+  const record = await SEO.findOneAndUpdate(
+    buildSeoQuery(id),
+    { $set: cleanData },
     { new: true, runValidators: true }
   );
+  return transformSeoDoc(record);
 };
 
 export const deleteSEORecord = async (id) => {
-  return await SEO.findOneAndUpdate(
-    { _id: id, isDeleted: false },
+  const record = await SEO.findOneAndUpdate(
+    buildSeoQuery(id),
     { $set: { isDeleted: true } },
     { new: true }
   );
+  return transformSeoDoc(record);
 };

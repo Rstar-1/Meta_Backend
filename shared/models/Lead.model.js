@@ -2,37 +2,35 @@ import mongoose from "mongoose";
 
 const leadSchema = new mongoose.Schema(
   {
-    id: {
+    customId: {
       type: String,
-      required: true,
-      unique: true,
       trim: true,
       index: true,
     },
     company: {
       type: String,
-      required: true,
+      default: "N/A",
       trim: true,
     },
     mobile: {
       type: String,
-      required: true,
+      default: "N/A",
       trim: true,
     },
     email: {
       type: String,
-      required: true,
+      default: "",
       trim: true,
       lowercase: true,
     },
     location: {
       type: String,
-      required: true,
+      default: "N/A",
       trim: true,
     },
     enquiry: {
       type: String,
-      required: true,
+      default: "N/A",
       trim: true,
     },
     status: {
@@ -46,6 +44,10 @@ const leadSchema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
     isDeleted: {
       type: Boolean,
       default: false,
@@ -58,24 +60,26 @@ const leadSchema = new mongoose.Schema(
   }
 );
 
-// Pre-validate hook to generate Enquiry ID if not present
+// Pre-validate hook to generate Enquiry customId if not present or invalid
 leadSchema.pre("validate", async function () {
-  if (this.isNew && !this.id) {
-    const LeadModel = mongoose.model("Lead");
-    // Find the last created lead to get the highest sequential number
-    const lastLead = await LeadModel.findOne({ id: /^ENQ-\d{4}$/ })
-      .sort({ createdAt: -1 })
-      .select("id");
-
-    let nextNumber = 1001; // Starting number
-    if (lastLead && lastLead.id) {
-      const match = lastLead.id.match(/^ENQ-(\d{4})$/);
-      if (match) {
-        nextNumber = parseInt(match[1], 10) + 1;
+  if (!this.customId || !this.customId.match(/^ENQ-\d+$/i)) {
+    const LeadModel = this.constructor || mongoose.model("Lead");
+    const leads = await LeadModel.find({}, { customId: 1, id: 1 }).lean();
+    let maxNum = 0;
+    leads.forEach((l) => {
+      const cid = l.customId || l.id;
+      if (cid) {
+        const match = cid.match(/ENQ-(\d+)/i);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (!isNaN(num) && num > maxNum) {
+            maxNum = num;
+          }
+        }
       }
-    }
-
-    this.id = `ENQ-${String(nextNumber).padStart(4, "0")}`;
+    });
+    const nextNum = maxNum + 1;
+    this.customId = `ENQ-${String(nextNum).padStart(3, "0")}`;
   }
 });
 

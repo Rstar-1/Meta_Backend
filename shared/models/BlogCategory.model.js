@@ -2,6 +2,11 @@ import mongoose from "mongoose";
 
 const blogCategorySchema = new mongoose.Schema(
   {
+    customId: {
+      type: String,
+      trim: true,
+      index: true,
+    },
     name: {
       type: String,
       required: true,

@@ -55,6 +55,8 @@ export const generateCustomCmsId = async () => {
 export const transformCmsDoc = (doc) => {
   if (!doc) return null;
   const obj = doc.toObject ? doc.toObject() : { ...doc };
+  obj.name = obj.name || obj.title;
+  obj.title = obj.name || obj.title;
   obj.id = obj.customId || obj._id;
   return obj;
 };
@@ -74,6 +76,7 @@ export const getCmsSections = async (query = {}) => {
   if (searchTerm) {
     const searchRegex = new RegExp(searchTerm, "i");
     filter.$or = [
+      { name: searchRegex },
       { title: searchRegex },
       { slug: searchRegex },
       { description: searchRegex },
@@ -112,12 +115,20 @@ export const getCmsSectionById = async (id) => {
 };
 
 export const createCmsSection = async (data, userId = null) => {
+  if (!data.name && data.title) {
+    data.name = data.title;
+  }
+  if (!data.title && data.name) {
+    data.title = data.name;
+  }
+
   if (!data.customId || !data.customId.match(/^CMS-\d+$/i)) {
     data.customId = await generateCustomCmsId();
   }
 
-  if (!data.slug && data.title) {
-    data.slug = data.title
+  const cmsName = data.name || data.title;
+  if (!data.slug && cmsName) {
+    data.slug = cmsName
       .toLowerCase()
       .trim()
       .replace(/[^\w\s-]/g, "")
@@ -139,8 +150,16 @@ export const createCmsSection = async (data, userId = null) => {
 export const updateCmsSection = async (id, data) => {
   const query = buildIdQuery(id);
 
-  if (data.title && !data.slug) {
-    data.slug = data.title
+  if (!data.name && data.title) {
+    data.name = data.title;
+  }
+  if (!data.title && data.name) {
+    data.title = data.name;
+  }
+
+  const cmsName = data.name || data.title;
+  if (cmsName && !data.slug) {
+    data.slug = cmsName
       .toLowerCase()
       .trim()
       .replace(/[^\w\s-]/g, "")

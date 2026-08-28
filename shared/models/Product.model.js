@@ -1,18 +1,27 @@
 import mongoose from "mongoose";
+import { sanitizeImagePath } from "../utils/imageSanitizer.js";
 
 const variantSchema = new mongoose.Schema(
   {
+    customId: {
+      type: String,
+      trim: true,
+    },
     size: String,
     color: String,
     price: Number,
     stock: Number,
-    sku: String,
   },
   { _id: false }
 );
 
 const reviewSchema = new mongoose.Schema(
   {
+    customId: {
+      type: String,
+      trim: true,
+      index: true,
+    },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -28,12 +37,27 @@ const reviewSchema = new mongoose.Schema(
       min: 0,
       max: 5,
     },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
   },
   { timestamps: true }
 );
 
 const productSchema = new mongoose.Schema(
   {
+    customId: {
+      type: String,
+      trim: true,
+      index: true,
+    },
+
     name: {
       type: String,
       required: true,
@@ -73,10 +97,10 @@ const productSchema = new mongoose.Schema(
       trim: true,
     },
 
-    images: {
-      type: [String],
-      default: [],
-    },
+    images: [{
+      type: String,
+      set: sanitizeImagePath,
+    }],
 
     basePrice: {
       type: Number,

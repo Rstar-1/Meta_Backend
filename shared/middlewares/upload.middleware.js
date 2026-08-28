@@ -1,19 +1,11 @@
 import multer from "multer";
-import fs from "fs";
 import path from "path";
-
-/* ================= UPLOAD PATH ================= */
-const uploadPath = path.join(process.cwd(), "uploads");
-
-/* ================= CREATE FOLDER ================= */
-if (!fs.existsSync(uploadPath)) {
-  fs.mkdirSync(uploadPath, { recursive: true });
-}
+import { getUploadDir } from "../utils/imageSanitizer.js";
 
 /* ================= STORAGE ================= */
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, uploadPath);
+    cb(null, getUploadDir());
   },
 
   filename: (req, file, cb) => {

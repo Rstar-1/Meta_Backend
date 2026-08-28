@@ -91,10 +91,16 @@ const transformPayment = (payment) => {
     return str.charAt(0).toUpperCase() + str.slice(1).toLowerCase();
   };
 
+  const getSuffix = (idVal) => {
+    if (!idVal) return Math.random().toString(36).substring(2, 8).toUpperCase();
+    const str = idVal.toString();
+    return str.length >= 6 ? str.slice(-6).toUpperCase() : str.toUpperCase();
+  };
+
   const gatewayName = obj.gateway || "Razorpay";
   let displayOrderId = obj.gatewayOrderId || obj.razorpayOrderId;
   if ((!displayOrderId || displayOrderId === "—") && gatewayName !== "COD") {
-    const randomSuffix = obj._id ? obj._id.toString().substring(18).toUpperCase() : Math.random().toString(36).substring(2, 8).toUpperCase();
+    const randomSuffix = getSuffix(obj._id);
     const prefixMap = {
       Razorpay: "order_rp_",
       Stripe: "pi_st_",
@@ -107,7 +113,7 @@ const transformPayment = (payment) => {
 
   let displayPaymentId = obj.gatewayPaymentId || obj.razorpayPaymentId;
   if ((!displayPaymentId || displayPaymentId === "—") && (obj.status?.toLowerCase() === "captured" || obj.status?.toLowerCase() === "paid") && gatewayName !== "COD") {
-    const randomSuffix = obj._id ? obj._id.toString().substring(18).toUpperCase() : Math.random().toString(36).substring(2, 8).toUpperCase();
+    const randomSuffix = getSuffix(obj._id);
     const prefixMap = {
       Razorpay: "pay_rp_",
       Stripe: "ch_st_",
@@ -118,11 +124,13 @@ const transformPayment = (payment) => {
     displayPaymentId = `${prefix}${randomSuffix}`;
   }
 
+  const orderSuffix = order ? (order.id || (order._id ? `#ORD-${getSuffix(order._id)}` : "—")) : (obj.orderId ? obj.orderId.toString() : "—");
+
   return {
     ...obj,
     id: obj._id,
-    paymentId: obj.paymentId || `#PAY-${obj._id.toString().substring(18).toUpperCase()}`,
-    orderIdText: order ? (order.id || `#ORD-${order._id.toString().substring(18).toUpperCase()}`) : (obj.orderId ? obj.orderId.toString() : "—"),
+    paymentId: obj.paymentId || (obj._id ? `#PAY-${getSuffix(obj._id)}` : "—"),
+    orderIdText: orderSuffix,
     customerText: customer ? (customer.fullname || customer.email || "Guest") : "Guest",
     amountText: obj.amount !== undefined ? (typeof obj.amount === 'number' ? `₹ ${obj.amount}` : obj.amount) : "₹ 0",
     gateway: obj.gateway || "Razorpay",

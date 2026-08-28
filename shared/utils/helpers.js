@@ -48,7 +48,6 @@ export const validateVendorData = (role, data) => {
   }
 };
 
-/* ================= MERGE ================= */
 export const mergeObjects = (oldObj, newObj) => {
   return {
     ...(oldObj || {}),

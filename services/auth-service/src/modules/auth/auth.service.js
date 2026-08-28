@@ -92,7 +92,7 @@ export const registerUser = async (data) => {
     mobile: mobile || undefined,
     password: data.password,
     role,
-    status: false,
+    isActive: false,
     isOtpVerified: false,
     image: data.image || "",
     address,
@@ -132,7 +132,7 @@ export const verifyRegisterOtp = async ({ mobile, email, otp }) => {
     query,
     {
       isOtpVerified: true,
-      status: true,
+      isActive: true,
     },
     { new: true }
   );
@@ -161,7 +161,7 @@ export const loginUser = async ({ email, mobile, password }) => {
   const user = await User.findOne(query).select("+password");
 
   if (!user) throw new Error(messages.USER_NOT_FOUND);
-  if (!user.status) throw new Error("Inactive user");
+  if (user.isActive === false) throw new Error("Inactive user");
   if (!user.isOtpVerified) throw new Error("Verify OTP first");
 
   const match = await bcrypt.compare(password, user.password);

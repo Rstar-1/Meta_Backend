@@ -1,7 +1,13 @@
 import mongoose from "mongoose";
+import { sanitizeImagePath } from "../utils/imageSanitizer.js";
 
 const reviewSchema = new mongoose.Schema(
   {
+    customId: {
+      type: String,
+      trim: true,
+      index: true,
+    },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -17,6 +23,15 @@ const reviewSchema = new mongoose.Schema(
       min: 0,
       max: 5,
     },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
   },
   { timestamps: true }
 );
@@ -28,7 +43,7 @@ const blogSchema = new mongoose.Schema(
       trim: true,
       index: true,
     },
-    title: {
+    name: {
       type: String,
       required: true,
       trim: true,
@@ -53,22 +68,12 @@ const blogSchema = new mongoose.Schema(
     image: {
       type: String,
       default: "",
+      set: sanitizeImagePath,
     },
     images: [{
       type: String,
+      set: sanitizeImagePath,
     }],
-    datePublished: {
-      type: Date,
-      default: Date.now,
-    },
-    dateModified: {
-      type: Date,
-      default: Date.now,
-    },
-    date: {
-      type: String,
-      default: "",
-    },
     authorSocials: {
       linkedin: { type: String, default: "" },
       twitter: { type: String, default: "" },
@@ -79,11 +84,10 @@ const blogSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
-    category: {
-      type: String,
-      default: "",
-      trim: true,
-      index: true,
+    categoryId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Category",
+      required: false,
     },
 
     tag: {
@@ -104,7 +108,7 @@ const blogSchema = new mongoose.Schema(
       intro: [{ type: String }],
       sections: [
         {
-          id: { type: String },
+          customId: { type: String, trim: true },
           title: { type: String },
           text: { type: String },
         },
@@ -140,17 +144,17 @@ const blogSchema = new mongoose.Schema(
 );
 
 blogSchema.pre("validate", function () {
-  if (this.title && !this.slug) {
-    this.slug = this.title
+  if (!this.name && this.title) {
+    this.name = this.title;
+  }
+  const blogName = this.name || this.title;
+  if (blogName && !this.slug) {
+    this.slug = blogName
       .toLowerCase()
       .trim()
       .replace(/[^\w\s-]/g, "")
       .replace(/[\s_-]+/g, "-")
       .replace(/^-+|-+$/g, "");
-  }
-  if (!this.date && this.datePublished) {
-    const options = { year: "numeric", month: "short", day: "numeric" };
-    this.date = new Date(this.datePublished).toLocaleDateString("en-US", options);
   }
   if (!this.readTime || this.isModified("description") || this.isModified("summary") || this.isModified("content")) {
     let combinedText = (this.summary || "") + " " + (this.description || "");

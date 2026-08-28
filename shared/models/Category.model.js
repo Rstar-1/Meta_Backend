@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { sanitizeImagePath } from "../utils/imageSanitizer.js";
 
 const categorySchema = new mongoose.Schema(
   {
@@ -15,20 +16,32 @@ const categorySchema = new mongoose.Schema(
       lowercase: true,
     },
 
+    customId: {
+      type: String,
+      trim: true,
+      index: true,
+    },
+
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
-      required: true,
+      required: false,
     },
 
-    icon: {
+    image: {
       type: String,
       default: "",
+      set: sanitizeImagePath,
     },
 
     description: {
       type: String,
       default: "",
+    },
+
+    count: {
+      type: Number,
+      default: 0,
     },
 
     number: {

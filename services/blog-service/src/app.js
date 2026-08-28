@@ -11,6 +11,11 @@ utils.configureApp(app);
 /* RATE LIMIT */
 app.use(middleware.rateLimiter);
 
+import path from "path";
+
+const uploadDir = path.join(process.cwd(), "uploads");
+app.use("/uploads", express.static(uploadDir));
+
 /* BASE ROUTE */
 app.use("/api", mainRoutes);
 
