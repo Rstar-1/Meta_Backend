@@ -13,6 +13,7 @@ Default ports:
 - `auth-service`: `8002`
 - `user-service`: `8003`
 - `leads-service`: `8004`
+- `logs-service`: `8005`
 
 ## Commands
 ```bash
@@ -20,7 +21,7 @@ npm install
 npm run typecheck
 npm run build
 npm test
-npm start        # Starts role(8001), auth(8002), user(8003), leads(8004), and gateway(5000)
+npm start        # Starts role(8001), auth(8002), user(8003), leads(8004), logs(8005), and gateway(5000)
 npm run dev      # Watches TypeScript changes and restarts all services
 ```
 
@@ -30,5 +31,6 @@ npm run role:start
 npm run auth:start
 npm run user:start
 npm run leads:start
+npm run logs:start
 npm run gateway:start
 ```

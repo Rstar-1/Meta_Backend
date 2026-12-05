@@ -9,6 +9,7 @@
 | `services/auth-service/` | `8002` | Registration, OTP verification, login, logout, password reset |
 | `services/user-service/` | `8003` | User profiles, document uploads, user CRUD & vendor scoping |
 | `services/leads-service/` | `8004` | Lead intake, severity tracking, vendor/creator scoping |
+| `services/logs-service/` | `8005` | Protected dashboard log reader (`app.log`, `error.log`, `access.log`) |
 
 ## Folder Structure
 
@@ -17,7 +18,7 @@
 │   ├── src/
 │   │   ├── config/       (env.ts, services.config.ts)
 │   │   ├── middlewares/  (logger.middleware.ts, requestId.middleware.ts)
-│   │   ├── proxies/      (role.proxy.ts, auth.proxy.ts, user.proxy.ts, leads.proxy.ts, index.ts)
+│   │   ├── proxies/      (role.proxy.ts, auth.proxy.ts, user.proxy.ts, leads.proxy.ts, logs.proxy.ts, index.ts)
 │   │   ├── routes/       (health.routes.ts, index.ts)
 │   │   ├── utils/        (proxy.ts)
 │   │   └── app.ts
@@ -38,5 +39,6 @@
     ├── role-service/     (port 8001)
     ├── auth-service/     (port 8002)
     ├── user-service/     (port 8003)
-    └── leads-service/    (port 8004)
+    ├── leads-service/    (port 8004)
+    └── logs-service/     (port 8005)
 ```

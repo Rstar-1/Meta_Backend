@@ -15,6 +15,7 @@ const {
 const { validateUpdateUser } = require("../dist/services/user-service/src/modules/users/user.validation.js");
 const { validateCreateRole, validateUpdateRole } = require("../dist/services/role-service/src/modules/roles/role.validation.js");
 const { validateCreateLead, validateUpdateLead } = require("../dist/services/leads-service/src/modules/leads/lead.validation.js");
+const { validateLogQuery } = require("../dist/services/logs-service/src/modules/logs/logs.validation.js");
 
 test("auth.validation accepts valid aliases and rejects missing fields", () => {
   assert.doesNotThrow(() =>
@@ -62,4 +63,14 @@ test("lead.validation validates required fields, email format, and severity", ()
 
   assert.doesNotThrow(() => validateUpdateLead({ severity: "low", email: "bob@example.com" }));
   assert.throws(() => validateUpdateLead({ severity: "invalid" }), /Severity must be one of/i);
+});
+
+test("logs.validation validates type, lines, level, and order", () => {
+  assert.doesNotThrow(() => validateLogQuery({ type: "error", lines: "50", level: "ERROR", order: "desc" }));
+  assert.doesNotThrow(() => validateLogQuery({ type: "all", lines: 200, order: "asc" }, true));
+  assert.throws(() => validateLogQuery({ type: "unknown" }), /Log type must be one of/i);
+  assert.throws(() => validateLogQuery({ type: "all" }, false), /Log type must be one of/i);
+  assert.throws(() => validateLogQuery({ lines: "5000" }), /between 1 and 1000/i);
+  assert.throws(() => validateLogQuery({ level: "DEBUG" }), /level must be one of/i);
+  assert.throws(() => validateLogQuery({ order: "random" }), /asc.*desc/i);
 });

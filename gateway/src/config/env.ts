@@ -14,4 +14,5 @@ export const GATEWAY_ENV = Object.freeze({
   AUTH_SERVICE_URL: process.env.AUTH_SERVICE_URL || `http://localhost:${toPort("AUTH_SERVICE_PORT", 8002)}`,
   USER_SERVICE_URL: process.env.USER_SERVICE_URL || `http://localhost:${toPort("USER_SERVICE_PORT", 8003)}`,
   LEADS_SERVICE_URL: process.env.LEADS_SERVICE_URL || `http://localhost:${toPort("LEADS_SERVICE_PORT", 8004)}`,
+  LOGS_SERVICE_URL: process.env.LOGS_SERVICE_URL || `http://localhost:${toPort("LOGS_SERVICE_PORT", 8005)}`,
 });

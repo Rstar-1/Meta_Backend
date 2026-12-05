@@ -4,7 +4,7 @@ Gateway Base URL: `http://localhost:5000`
 
 ## Gateway & Health
 - `GET /` — Gateway banner and downstream service URLs
-- `GET /health` — Gateway health and downstream service probe status (`role-service:8001`, `auth-service:8002`, `user-service:8003`, `leads-service:8004`)
+- `GET /health` — Gateway health and downstream service probe status (`role-service:8001`, `auth-service:8002`, `user-service:8003`, `leads-service:8004`, `logs-service:8005`)
 
 ## Roles (`/api/roles` -> `role-service:8001`)
 - `GET /api/roles` — List roles
@@ -42,3 +42,9 @@ Gateway Base URL: `http://localhost:5000`
 - `PATCH /api/leads/:id/severity` — Update lead severity
 - `DELETE /api/leads/:id?permanent=true` — Soft or permanent delete
 - `POST|DELETE /api/leads/bulk-delete` — Bulk delete leads
+
+## Logs (`/api/logs` -> `logs-service:8005`)
+All endpoints require `Authorization: Bearer <token>`.
+- `GET /api/logs?type=app|error|access|all&lines=100&level=INFO|WARN|ERROR&search=&order=desc|asc` — Fetch log entries and file metadata for the dashboard
+- `GET /api/logs/files` — List `app.log`, `error.log`, and `access.log` metadata (`sizeBytes`, `updatedAt`, `exists`)
+- `GET /api/logs/:type?lines=100&level=&search=&order=desc|asc` — Fetch entries from a specific log file (`app`, `error`, or `access`)
