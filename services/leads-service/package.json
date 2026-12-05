@@ -1,0 +1,9 @@
+{
+  "name": "leads-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "../../dist/services/leads-service/server.js",
+  "scripts": {
+    "start": "node ../../dist/services/leads-service/server.js"
+  }
+}

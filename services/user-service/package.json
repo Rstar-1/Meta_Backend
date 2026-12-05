@@ -1,0 +1,9 @@
+{
+  "name": "user-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "../../dist/services/user-service/server.js",
+  "scripts": {
+    "start": "node ../../dist/services/user-service/server.js"
+  }
+}

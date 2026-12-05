@@ -1,0 +1,66 @@
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, "..");
+
+const services = [
+  { name: "ROLE:8001", entry: path.join(rootDir, "dist/services/role-service/server.js") },
+  { name: "AUTH:8002", entry: path.join(rootDir, "dist/services/auth-service/server.js") },
+  { name: "USER:8003", entry: path.join(rootDir, "dist/services/user-service/server.js") },
+  { name: "LEADS:8004", entry: path.join(rootDir, "dist/services/leads-service/server.js") },
+  { name: "GATEWAY:5000", entry: path.join(rootDir, "dist/gateway/server.js") },
+];
+
+const children = new Map();
+let shuttingDown = false;
+
+const pipeLogs = (stream, label, writeFn) => {
+  if (!stream) return;
+  let buffer = "";
+  stream.on("data", (chunk) => {
+    buffer += chunk.toString();
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (line.length > 0) writeFn(`[${label}] ${line}\n`);
+    }
+  });
+  stream.on("end", () => {
+    if (buffer.length > 0) writeFn(`[${label}] ${buffer}\n`);
+  });
+};
+
+const shutdown = (exitCode = 0) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  for (const child of children.values()) {
+    if (!child.killed) {
+      child.kill("SIGTERM");
+    }
+  }
+  setTimeout(() => process.exit(exitCode), 500).unref();
+};
+
+for (const svc of services) {
+  const child = spawn(process.execPath, [svc.entry], {
+    cwd: rootDir,
+    env: process.env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  children.set(svc.name, child);
+
+  pipeLogs(child.stdout, svc.name, (msg) => process.stdout.write(msg));
+  pipeLogs(child.stderr, svc.name, (msg) => process.stderr.write(msg));
+
+  child.on("exit", (code, signal) => {
+    if (!shuttingDown) {
+      console.error(`[${svc.name}] exited unexpectedly (code=${code}, signal=${signal})`);
+      shutdown(code ?? 1);
+    }
+  });
+}
+
+process.on("SIGINT", () => shutdown(0));
+process.on("SIGTERM", () => shutdown(0));

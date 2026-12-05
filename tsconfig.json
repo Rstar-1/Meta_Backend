@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "rootDir": "src",
+    "rootDir": ".",
     "outDir": "dist",
     "strict": true,
     "noImplicitReturns": true,
@@ -18,6 +18,6 @@
     "resolveJsonModule": true,
     "sourceMap": true
   },
-  "include": ["src/**/*.ts"],
+  "include": ["shared/**/*.ts", "gateway/**/*.ts", "services/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

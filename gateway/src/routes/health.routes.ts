@@ -1,0 +1,52 @@
+import { Router } from "express";
+import { SERVICES } from "../config/services.config";
+
+const router = Router();
+
+const probeService = async (name: string, url: string) => {
+  try {
+    const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(2000) });
+    return { service: name, url, status: res.ok ? "up" : "degraded", statusCode: res.status };
+  } catch (error) {
+    return {
+      service: name,
+      url,
+      status: "down",
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
+
+router.get("/", (_req, res) => {
+  res.json({
+    success: true,
+    message: "Ecom API Gateway running 🚀",
+    services: {
+      role: SERVICES.role.url,
+      auth: SERVICES.auth.url,
+      user: SERVICES.user.url,
+      leads: SERVICES.leads.url,
+    },
+  });
+});
+
+router.get("/health", async (_req, res) => {
+  const downstream = await Promise.all([
+    probeService(SERVICES.role.name, SERVICES.role.url),
+    probeService(SERVICES.auth.name, SERVICES.auth.url),
+    probeService(SERVICES.user.name, SERVICES.user.url),
+    probeService(SERVICES.leads.name, SERVICES.leads.url),
+  ]);
+
+  const allUp = downstream.every((s) => s.status === "up");
+  res.json({
+    success: true,
+    service: "gateway",
+    status: allUp ? "ok" : "degraded",
+    uptime: process.uptime(),
+    timestamp: new Date().toISOString(),
+    services: downstream,
+  });
+});
+
+export default router;

@@ -1,0 +1,9 @@
+{
+  "name": "gateway",
+  "version": "1.0.0",
+  "private": true,
+  "main": "../dist/gateway/server.js",
+  "scripts": {
+    "start": "node ../dist/gateway/server.js"
+  }
+}

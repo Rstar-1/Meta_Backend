@@ -1,0 +1,27 @@
+import { Router } from "express";
+import { PERMISSIONS } from "../../../../../shared/constants";
+import { authMiddleware, checkPermission, handleFormData, optionalAuth } from "../../../../../shared/middlewares";
+import {
+  bulkDeleteLeads,
+  createLead,
+  deleteLead,
+  getLeadById,
+  getLeads,
+  updateLead,
+  updateLeadSeverity,
+} from "./lead.controller";
+
+const router = Router();
+
+router.post("/", optionalAuth, handleFormData, createLead);
+
+router.get("/", authMiddleware, checkPermission(PERMISSIONS.LEAD_VIEW), getLeads);
+router.post("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.LEAD_DELETE), bulkDeleteLeads);
+router.delete("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.LEAD_DELETE), bulkDeleteLeads);
+router.get("/:id", authMiddleware, checkPermission(PERMISSIONS.LEAD_VIEW), getLeadById);
+router.put("/:id", authMiddleware, checkPermission(PERMISSIONS.LEAD_UPDATE), handleFormData, updateLead);
+router.patch("/:id", authMiddleware, checkPermission(PERMISSIONS.LEAD_UPDATE), handleFormData, updateLead);
+router.patch("/:id/severity", authMiddleware, checkPermission(PERMISSIONS.LEAD_UPDATE), updateLeadSeverity);
+router.delete("/:id", authMiddleware, checkPermission(PERMISSIONS.LEAD_DELETE), deleteLead);
+
+export default router;

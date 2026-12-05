@@ -1,0 +1,8 @@
+import { GATEWAY_ENV } from "./env";
+
+export const SERVICES = {
+  role: { name: "role-service", url: GATEWAY_ENV.ROLE_SERVICE_URL, port: 8001 },
+  auth: { name: "auth-service", url: GATEWAY_ENV.AUTH_SERVICE_URL, port: 8002 },
+  user: { name: "user-service", url: GATEWAY_ENV.USER_SERVICE_URL, port: 8003 },
+  leads: { name: "leads-service", url: GATEWAY_ENV.LEADS_SERVICE_URL, port: 8004 },
+} as const;

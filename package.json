@@ -2,13 +2,19 @@
   "name": "ecom-api",
   "version": "2.0.0",
   "description": "E-commerce REST API (TypeScript monolith: Express + MongoDB)",
-  "main": "dist/server.js",
+  "main": "dist/gateway/server.js",
   "private": true,
   "scripts": {
-    "dev": "tsc-watch --noClear --onSuccess \"npm start\"",
+    "dev": "tsc-watch --noClear --onSuccess \"node scripts/run-all.mjs\"",
     "build": "tsc",
-    "start": "node dist/server.js",
-    "typecheck": "tsc --noEmit"
+    "start": "node scripts/run-all.mjs",
+    "gateway:start": "node dist/gateway/server.js",
+    "role:start": "node dist/services/role-service/server.js",
+    "auth:start": "node dist/services/auth-service/server.js",
+    "user:start": "node dist/services/user-service/server.js",
+    "leads:start": "node dist/services/leads-service/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test tests/*.test.mjs"
   },
   "engines": {
     "node": ">=20"

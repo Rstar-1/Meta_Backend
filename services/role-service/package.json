@@ -1,0 +1,9 @@
+{
+  "name": "role-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "../../dist/services/role-service/server.js",
+  "scripts": {
+    "start": "node ../../dist/services/role-service/server.js"
+  }
+}
