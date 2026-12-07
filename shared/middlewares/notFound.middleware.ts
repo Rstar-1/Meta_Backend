@@ -7,5 +7,4 @@ export const notFoundMiddleware = (_req: Request, res: Response<ApiResponse>): v
   errorResponse(res, "Route not found", HTTP_STATUS.NOT_FOUND);
 };
 
-export const notFoundHandler = notFoundMiddleware;
 export default notFoundMiddleware;

@@ -21,12 +21,3 @@ export const checkPermission =
     }
     next();
   };
-
-export const authorizeRoles =
-  (..._allowedRoles: string[]): RequestHandler =>
-  (req: Request, _res: Response, next: NextFunction): void => {
-    if (!req.user) {
-      req.user = DEFAULT_ADMIN;
-    }
-    next();
-  };

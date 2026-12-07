@@ -1,9 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import { PassThrough } from "node:stream";
 import { createRequire } from "node:module";
 
@@ -19,7 +16,6 @@ const { readBulkIds } = require("../dist/shared/utils/helpers.js");
 const { GATEWAY_ENV } = require("../dist/gateway/src/config/env.js");
 const { SERVICES } = require("../dist/gateway/src/config/services.config.js");
 const { createProxy } = require("../dist/gateway/src/utils/proxy.js");
-const { getLogs, getLogFiles } = require("../dist/services/logs-service/src/modules/logs/logs.service.js");
 const hostingerService = require("../dist/services/hostinger-service/src/modules/hostinger/hostinger.service.js");
 const githubService = require("../dist/services/github-service/src/modules/github/github.service.js");
 
@@ -44,7 +40,6 @@ test("gateway and microservice ports are configured correctly", () => {
   assert.equal(SERVICES.auth.port, 8002);
   assert.equal(SERVICES.user.port, 8003);
   assert.equal(SERVICES.leads.port, 8004);
-  assert.equal(SERVICES.logs.port, 8005);
   assert.equal(SERVICES.hostinger.port, 8006);
   assert.equal(SERVICES.project.port, 8007);
   assert.equal(SERVICES.github.port, 8008);
@@ -52,7 +47,6 @@ test("gateway and microservice ports are configured correctly", () => {
   assert.match(SERVICES.auth.url, /:8002$/);
   assert.match(SERVICES.user.url, /:8003$/);
   assert.match(SERVICES.leads.url, /:8004$/);
-  assert.match(SERVICES.logs.url, /:8005$/);
   assert.match(SERVICES.hostinger.url, /:8006$/);
   assert.match(SERVICES.project.url, /:8007$/);
   assert.match(SERVICES.github.url, /:8008$/);
@@ -156,40 +150,6 @@ test("gateway createProxy forwards method, path, headers, and body and handles e
   assert.equal(capturedOptions.headers["x-request-id"], "trace-abc");
   assert.deepEqual(JSON.parse(capturedBody), { rolename: "supervisor" });
   assert.deepEqual(JSON.parse(Buffer.concat(outChunks).toString("utf8")), { ok: true });
-});
-
-test("logs.service reads, parses, filters, and lists app, error, and access logs", () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "meta-logs-test-"));
-  try {
-    fs.writeFileSync(
-      path.join(tmpDir, "app.log"),
-      "[INFO] 2026-12-05T07:00:00.000Z: Server started\n[ERROR] 2026-12-05T07:01:00.000Z: Database timeout\n"
-    );
-    fs.writeFileSync(
-      path.join(tmpDir, "error.log"),
-      "[ERROR] 2026-12-05T07:01:00.000Z: Database timeout\n"
-    );
-    fs.writeFileSync(
-      path.join(tmpDir, "access.log"),
-      '127.0.0.1 - - [05/Dec/2026:07:02:00 +0000] "GET /api/leads HTTP/1.1" 200 123\n'
-    );
-
-    const files = getLogFiles(tmpDir);
-    assert.equal(files.length, 3);
-    assert.ok(files.every((f) => f.exists === true && f.sizeBytes > 0));
-
-    const appLogs = getLogs({ type: "app", level: "ERROR", order: "desc" }, tmpDir);
-    assert.equal(appLogs.returned, 1);
-    assert.equal(appLogs.logs[0].level, "ERROR");
-    assert.equal(appLogs.logs[0].timestamp, "2026-12-05T07:01:00.000Z");
-    assert.equal(appLogs.logs[0].message, "Database timeout");
-
-    const allLogs = getLogs({ type: "all", search: "/api/leads" }, tmpDir);
-    assert.equal(allLogs.returned, 1);
-    assert.equal(allLogs.logs[0].type, "access");
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
 });
 
 test("readBulkIds parses arrays, alternative keys, JSON strings, CSV, and object items", () => {

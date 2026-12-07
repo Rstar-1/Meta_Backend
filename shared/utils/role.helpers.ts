@@ -1,18 +1,7 @@
-import mongoose from "mongoose";
 import { roles } from "../constants";
 import { Role, type RoleDocument } from "../models/Role.model";
 import { User, type UserDocument } from "../models/User.model";
 import { isObjectId, str, type Filter } from "./helpers";
-
-export const PUBLIC_SIGNUP_ROLES: readonly string[] = [
-  roles.ADMIN,
-  roles.MANAGER,
-  roles.ACCOUNTANT,
-  roles.VENDOR,
-  roles.CUSTOMER,
-  "user",
-  roles.DEV_ADMIN,
-];
 
 export interface RoleSelector {
   roleId?: string;
@@ -115,86 +104,4 @@ export const resolveUserObjectId = async (identifier: unknown): Promise<string |
   } catch {
     return undefined;
   }
-};
-
-export const getCreatorOrAdminFilter = async (
-  userIdOrIdentifier?: unknown
-): Promise<Filter | null> => {
-  if (!userIdOrIdentifier) return null;
-  const userObjectId = await resolveUserObjectId(userIdOrIdentifier);
-  if (!userObjectId) return null;
-
-  const requestingUser = await User.findById(userObjectId).populate("roleId").lean();
-  if (requestingUser) {
-    const roleDoc = requestingUser.roleId as { rolename?: string; name?: string; permissions?: string[] } | null;
-    const roleName = String(roleDoc?.rolename || roleDoc?.name || requestingUser.role || "")
-      .toLowerCase()
-      .trim();
-    const permissions = roleDoc?.permissions || [];
-    if (
-      roleName === "admin" ||
-      roleName === "dev_admin" ||
-      roleName === "devadmin" ||
-      roleName === "dev admin" ||
-      roleName.includes("admin") ||
-      (Array.isArray(permissions) && (permissions.includes("Full_Access") || permissions.includes("*")))
-    ) {
-      return null;
-    }
-  }
-
-  const adminRoles = await Role.find({
-    $or: [
-      { rolename: { $in: ["admin", "dev_admin", "devadmin", "dev admin", "administrator"] } },
-      { name: { $in: ["admin", "dev_admin", "devadmin", "dev admin", "administrator"] } },
-      { permissions: { $in: ["Full_Access", "*"] } },
-    ],
-  })
-    .select("_id")
-    .lean();
-  const adminRoleIds = adminRoles.map((r) => r._id);
-
-  const adminUsers = await User.find({
-    $or: [
-      { role: { $in: ["admin", "dev_admin", "devadmin", "dev admin", "administrator"] } },
-      { roleId: { $in: adminRoleIds } },
-    ],
-  })
-    .select("_id")
-    .lean();
-
-  const userObjId = new mongoose.Types.ObjectId(userObjectId);
-  const adminObjectIds: mongoose.Types.ObjectId[] = adminUsers
-    .map((u) => u._id)
-    .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
-    .map((id) => (id instanceof mongoose.Types.ObjectId ? id : new mongoose.Types.ObjectId(String(id))));
-
-  return {
-    $or: [
-      { vendorBy: userObjId },
-      { createdBy: userObjId },
-      {
-        createdBy: { $in: [...adminObjectIds, null] },
-        vendorBy: { $in: [null, undefined] },
-      },
-      {
-        createdBy: { $exists: false },
-        vendorBy: { $in: [null, undefined] },
-      },
-    ],
-  };
-};
-
-export const getVendorStrictFilter = async (
-  vendorMobileOrId?: unknown
-): Promise<Filter | null> => {
-  if (!vendorMobileOrId) return null;
-  const userObjectId = await resolveUserObjectId(vendorMobileOrId);
-  if (!userObjectId) {
-    return { _id: new mongoose.Types.ObjectId() };
-  }
-  const userObjId = new mongoose.Types.ObjectId(userObjectId);
-  return {
-    $or: [{ vendorBy: userObjId }, { createdBy: userObjId }],
-  };
 };

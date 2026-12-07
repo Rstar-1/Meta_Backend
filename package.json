@@ -13,7 +13,6 @@
     "auth:start": "node dist/services/auth-service/server.js",
     "user:start": "node dist/services/user-service/server.js",
     "leads:start": "node dist/services/leads-service/server.js",
-    "logs:start": "node dist/services/logs-service/server.js",
     "hostinger:start": "node dist/services/hostinger-service/server.js",
     "project:start": "node dist/services/project-service/server.js",
     "github:start": "node dist/services/github-service/server.js",

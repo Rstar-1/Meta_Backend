@@ -45,7 +45,7 @@ const toHttpError = (err: unknown): { status: number; message: string; errors?: 
   return { status: HTTP_STATUS.INTERNAL_SERVER_ERROR, message: messages.INTERNAL_SERVER_ERROR };
 };
 
-export { notFoundHandler, notFoundMiddleware } from "./notFound.middleware";
+export { notFoundMiddleware } from "./notFound.middleware";
 
 export const errorMiddleware = (
   err: unknown,

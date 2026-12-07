@@ -1,5 +1,4 @@
 export * from "./AppError";
-export * from "./asyncHandler";
 export * from "./cache";
 export * from "./ensureDirs";
 export * from "./envLoader";
