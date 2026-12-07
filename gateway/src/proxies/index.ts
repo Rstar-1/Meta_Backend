@@ -5,3 +5,4 @@ export * from "./leads.proxy";
 export * from "./logs.proxy";
 export * from "./hostinger.proxy";
 export * from "./project.proxy";
+export * from "./github.proxy";

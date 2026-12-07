@@ -1,5 +1,5 @@
 import { HTTP_STATUS } from "../../../../../shared/constants";
-import { AppError, logger, str } from "../../../../../shared/utils";
+import { AppError, fetchProjectCredentialsFromService, logger, str } from "../../../../../shared/utils";
 import { SERVICE_ENV } from "../../config/env";
 import type {
   HostingerDnsUpdateBody,
@@ -14,13 +14,40 @@ interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
   tokenOverride?: string;
+  projectId?: string;
 }
 
-const resolveToken = (tokenOverride?: string): string => {
-  const token = str(tokenOverride || SERVICE_ENV.HOSTINGER_TOKEN);
+const cleanToken = (raw?: string): string =>
+  str(raw).replace(/^HOSTINGER_TOKEN=/i, "").trim();
+
+const resolveHostingerConfig = async (tokenOverride?: string, projectId?: string) => {
+  const direct = cleanToken(tokenOverride);
+  if (direct && !str(projectId)) {
+    return { token: direct, source: "header" as const, project: null };
+  }
+
+  const projectCreds = await fetchProjectCredentialsFromService(
+    "hostinger",
+    projectId,
+    "hostinger-service"
+  );
+  const dbToken = cleanToken(projectCreds?.specs.HOSTINGER_TOKEN || projectCreds?.specs.TOKEN);
+  const token = direct || dbToken;
+
+  return {
+    token,
+    source: direct ? "header" : dbToken ? "project-service" : "none",
+    project: projectCreds?.projectId
+      ? { id: projectCreds.projectId, title: projectCreds.projectTitle }
+      : null,
+  };
+};
+
+const resolveToken = async (tokenOverride?: string, projectId?: string): Promise<string> => {
+  const { token } = await resolveHostingerConfig(tokenOverride, projectId);
   if (!token) {
     throw new AppError(
-      "HOSTINGER_TOKEN is not configured in env/dev.env",
+      "HOSTINGER_TOKEN is not configured in project-service. Add an active Hostinger project.",
       HTTP_STATUS.SERVICE_UNAVAILABLE
     );
   }
@@ -39,7 +66,7 @@ export const hostingerRequest = async <T = unknown>(
   endpoint: string,
   options: RequestOptions = {}
 ): Promise<T> => {
-  const token = resolveToken(options.tokenOverride);
+  const token = await resolveToken(options.tokenOverride, options.projectId);
   const baseUrl = SERVICE_ENV.HOSTINGER_API_BASE_URL.replace(/\/+$/, "");
   const url = new URL(`${baseUrl}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`);
 
@@ -101,23 +128,29 @@ const safeSection = async <T>(
   }
 };
 
-export const getStatus = (tokenOverride?: string) => ({
-  configured: Boolean(str(tokenOverride || SERVICE_ENV.HOSTINGER_TOKEN)),
-  apiBaseUrl: SERVICE_ENV.HOSTINGER_API_BASE_URL,
-});
+export const getStatus = async (tokenOverride?: string, projectId?: string) => {
+  const cfg = await resolveHostingerConfig(tokenOverride, projectId);
+  return {
+    configured: Boolean(cfg.token),
+    source: cfg.source,
+    project: cfg.project,
+    apiBaseUrl: SERVICE_ENV.HOSTINGER_API_BASE_URL,
+  };
+};
 
-export const getDomains = async (tokenOverride?: string) => {
-  const res = await hostingerRequest<unknown>("/api/domains/v1/portfolio", { tokenOverride });
+export const getDomains = async (tokenOverride?: string, projectId?: string) => {
+  const res = await hostingerRequest<unknown>("/api/domains/v1/portfolio", { tokenOverride, projectId });
   return { domains: normalizeList(res), raw: res };
 };
 
-export const getDomainDetails = async (domain: string, tokenOverride?: string) => {
-  return hostingerRequest(`/api/domains/v1/portfolio/${encodeURIComponent(domain)}`, { tokenOverride });
+export const getDomainDetails = async (domain: string, tokenOverride?: string, projectId?: string) => {
+  return hostingerRequest(`/api/domains/v1/portfolio/${encodeURIComponent(domain)}`, { tokenOverride, projectId });
 };
 
-export const getDnsZone = async (domain: string, tokenOverride?: string) => {
+export const getDnsZone = async (domain: string, tokenOverride?: string, projectId?: string) => {
   const res = await hostingerRequest<unknown>(`/api/dns/v1/zones/${encodeURIComponent(domain)}`, {
     tokenOverride,
+    projectId,
   });
   return { domain, records: normalizeList(res), raw: res };
 };
@@ -125,16 +158,18 @@ export const getDnsZone = async (domain: string, tokenOverride?: string) => {
 export const updateDnsZone = async (
   domain: string,
   body: HostingerDnsUpdateBody,
-  tokenOverride?: string
+  tokenOverride?: string,
+  projectId?: string
 ) => {
   return hostingerRequest(`/api/dns/v1/zones/${encodeURIComponent(domain)}`, {
     method: "PUT",
     body,
     tokenOverride,
+    projectId,
   });
 };
 
-export const getWebsites = async (query: HostingerWebsitesQuery = {}, tokenOverride?: string) => {
+export const getWebsites = async (query: HostingerWebsitesQuery = {}, tokenOverride?: string, projectId?: string) => {
   const res = await hostingerRequest<unknown>("/api/hosting/v1/websites", {
     query: {
       page: query.page ?? 1,
@@ -144,12 +179,13 @@ export const getWebsites = async (query: HostingerWebsitesQuery = {}, tokenOverr
       ...(query.is_enabled !== undefined ? { is_enabled: query.is_enabled } : {}),
     },
     tokenOverride,
+    projectId,
   });
   return { websites: normalizeList(res), raw: res };
 };
 
-export const getOrders = async (tokenOverride?: string) => {
-  const res = await hostingerRequest<unknown>("/api/hosting/v1/orders", { tokenOverride });
+export const getOrders = async (tokenOverride?: string, projectId?: string) => {
+  const res = await hostingerRequest<unknown>("/api/hosting/v1/orders", { tokenOverride, projectId });
   return { orders: normalizeList(res), raw: res };
 };
 
@@ -171,8 +207,9 @@ interface FileEntry {
   size_bytes?: number | null;
 }
 
-export const getWebsiteAnalytics = async (domain: string, tokenOverride?: string) => {
-  const { websites } = await getWebsites({}, tokenOverride);
+export const getWebsiteAnalytics = async (domain: string, tokenOverride?: string, projectId?: string) => {
+  const resolvedToken = await resolveToken(tokenOverride, projectId);
+  const { websites } = await getWebsites({}, resolvedToken);
   const site = (websites as WebsiteRecord[]).find(
     (w) => String(w.domain || "").toLowerCase() === domain.toLowerCase()
   );
@@ -192,7 +229,7 @@ export const getWebsiteAnalytics = async (domain: string, tokenOverride?: string
             () =>
               hostingerRequest<Record<string, unknown>>(
                 `/api/hosting/v1/accounts/${encodedUser}/websites/${encodedDomain}/ssl/status`,
-                { tokenOverride }
+                { tokenOverride: resolvedToken }
               ),
             null
           )
@@ -202,7 +239,7 @@ export const getWebsiteAnalytics = async (domain: string, tokenOverride?: string
             () =>
               hostingerRequest<Record<string, unknown>>(
                 `/api/hosting/v1/accounts/${encodedUser}/websites/${encodedDomain}/cdn/status`,
-                { tokenOverride }
+                { tokenOverride: resolvedToken }
               ),
             null
           )
@@ -212,7 +249,7 @@ export const getWebsiteAnalytics = async (domain: string, tokenOverride?: string
             () =>
               hostingerRequest<Record<string, unknown>>(
                 `/api/hosting/v1/accounts/${encodedUser}/websites/${encodedDomain}/cache/status`,
-                { tokenOverride }
+                { tokenOverride: resolvedToken }
               ),
             null
           )
@@ -222,7 +259,7 @@ export const getWebsiteAnalytics = async (domain: string, tokenOverride?: string
             () =>
               hostingerRequest<unknown>(
                 `/api/hosting/v1/accounts/${encodedUser}/websites/${encodedDomain}/subdomains`,
-                { tokenOverride }
+                { tokenOverride: resolvedToken }
               ),
             []
           )
@@ -232,18 +269,18 @@ export const getWebsiteAnalytics = async (domain: string, tokenOverride?: string
             () =>
               hostingerRequest<{ path?: string; items?: FileEntry[] }>(
                 `/api/hosting/v1/accounts/${encodedUser}/domains/${encodedDomain}/files`,
-                { query: { path: "/" }, tokenOverride }
+                { query: { path: "/" }, tokenOverride: resolvedToken }
               ),
             { path: "", items: [] }
           )
         : Promise.resolve({ ok: false, data: { path: "", items: [] }, error: "Missing hosting username" }),
-      safeSection(() => getOrders(tokenOverride).then((r) => r.orders), []),
+      safeSection(() => getOrders(resolvedToken).then((r) => r.orders), []),
       orderId
         ? safeSection(
             () =>
               hostingerRequest<Record<string, unknown>>(
                 `/api/agency-hosting/v1/orders/${encodeURIComponent(orderId)}/resource-usage-metrics`,
-                { tokenOverride }
+                { tokenOverride: resolvedToken }
               ),
             null
           )
@@ -295,24 +332,25 @@ export const getWebsiteAnalytics = async (domain: string, tokenOverride?: string
   };
 };
 
-export const getSubscriptions = async (tokenOverride?: string) => {
-  const res = await hostingerRequest<unknown>("/api/billing/v1/subscriptions", { tokenOverride });
+export const getSubscriptions = async (tokenOverride?: string, projectId?: string) => {
+  const res = await hostingerRequest<unknown>("/api/billing/v1/subscriptions", { tokenOverride, projectId });
   return { subscriptions: normalizeList(res), raw: res };
 };
 
-export const getVirtualMachines = async (tokenOverride?: string) => {
-  const res = await hostingerRequest<unknown>("/api/vps/v1/virtual-machines", { tokenOverride });
+export const getVirtualMachines = async (tokenOverride?: string, projectId?: string) => {
+  const res = await hostingerRequest<unknown>("/api/vps/v1/virtual-machines", { tokenOverride, projectId });
   return { virtualMachines: normalizeList(res), raw: res };
 };
 
-export const getVirtualMachineDetails = async (id: string, tokenOverride?: string) => {
-  return hostingerRequest(`/api/vps/v1/virtual-machines/${encodeURIComponent(id)}`, { tokenOverride });
+export const getVirtualMachineDetails = async (id: string, tokenOverride?: string, projectId?: string) => {
+  return hostingerRequest(`/api/vps/v1/virtual-machines/${encodeURIComponent(id)}`, { tokenOverride, projectId });
 };
 
 export const getVirtualMachineMetrics = async (
   id: string,
   query: HostingerMetricsQuery = {},
-  tokenOverride?: string
+  tokenOverride?: string,
+  projectId?: string
 ) => {
   const now = new Date();
   const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
@@ -322,35 +360,38 @@ export const getVirtualMachineMetrics = async (
       date_to: query.date_to || now.toISOString(),
     },
     tokenOverride,
+    projectId,
   });
 };
 
 export const controlVirtualMachine = async (
   id: string,
   action: VpsPowerAction,
-  tokenOverride?: string
+  tokenOverride?: string,
+  projectId?: string
 ) => {
   return hostingerRequest(
     `/api/vps/v1/virtual-machines/${encodeURIComponent(id)}/${action}`,
-    { method: "POST", tokenOverride }
+    { method: "POST", tokenOverride, projectId }
   );
 };
 
-export const getOverview = async (tokenOverride?: string) => {
-  const status = getStatus(tokenOverride);
+export const getOverview = async (tokenOverride?: string, projectId?: string) => {
+  const status = await getStatus(tokenOverride, projectId);
   if (!status.configured) {
     throw new AppError(
-      "HOSTINGER_TOKEN is not configured in env/dev.env",
+      "HOSTINGER_TOKEN is not configured in project-service. Add an active Hostinger project.",
       HTTP_STATUS.SERVICE_UNAVAILABLE
     );
   }
+  const resolvedToken = await resolveToken(tokenOverride, projectId);
 
   const [websitesRes, domainsRes, subscriptionsRes, vpsRes, ordersRes] = await Promise.all([
-    safeSection(() => getWebsites({}, tokenOverride).then((r) => r.websites), []),
-    safeSection(() => getDomains(tokenOverride).then((r) => r.domains), []),
-    safeSection(() => getSubscriptions(tokenOverride).then((r) => r.subscriptions), []),
-    safeSection(() => getVirtualMachines(tokenOverride).then((r) => r.virtualMachines), []),
-    safeSection(() => getOrders(tokenOverride).then((r) => r.orders), []),
+    safeSection(() => getWebsites({}, resolvedToken).then((r) => r.websites), []),
+    safeSection(() => getDomains(resolvedToken).then((r) => r.domains), []),
+    safeSection(() => getSubscriptions(resolvedToken).then((r) => r.subscriptions), []),
+    safeSection(() => getVirtualMachines(resolvedToken).then((r) => r.virtualMachines), []),
+    safeSection(() => getOrders(resolvedToken).then((r) => r.orders), []),
   ]);
 
   const websites = websitesRes.data;
@@ -361,6 +402,8 @@ export const getOverview = async (tokenOverride?: string) => {
 
   return {
     configured: true,
+    source: status.source,
+    project: status.project,
     summary: {
       websitesCount: websites.length,
       domainsCount: domains.length,

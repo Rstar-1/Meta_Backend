@@ -17,4 +17,5 @@ export const GATEWAY_ENV = Object.freeze({
   LOGS_SERVICE_URL: process.env.LOGS_SERVICE_URL || `http://localhost:${toPort("LOGS_SERVICE_PORT", 8005)}`,
   HOSTINGER_SERVICE_URL: process.env.HOSTINGER_SERVICE_URL || `http://localhost:${toPort("HOSTINGER_SERVICE_PORT", 8006)}`,
   PROJECT_SERVICE_URL: process.env.PROJECT_SERVICE_URL || `http://localhost:${toPort("PROJECT_SERVICE_PORT", 8007)}`,
+  GITHUB_SERVICE_URL: process.env.GITHUB_SERVICE_URL || `http://localhost:${toPort("GITHUB_SERVICE_PORT", 8008)}`,
 });

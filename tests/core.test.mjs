@@ -21,6 +21,7 @@ const { SERVICES } = require("../dist/gateway/src/config/services.config.js");
 const { createProxy } = require("../dist/gateway/src/utils/proxy.js");
 const { getLogs, getLogFiles } = require("../dist/services/logs-service/src/modules/logs/logs.service.js");
 const hostingerService = require("../dist/services/hostinger-service/src/modules/hostinger/hostinger.service.js");
+const githubService = require("../dist/services/github-service/src/modules/github/github.service.js");
 
 test("shared exports expected models and excludes removed domain models", () => {
   assert.ok(shared.models.Role);
@@ -46,6 +47,7 @@ test("gateway and microservice ports are configured correctly", () => {
   assert.equal(SERVICES.logs.port, 8005);
   assert.equal(SERVICES.hostinger.port, 8006);
   assert.equal(SERVICES.project.port, 8007);
+  assert.equal(SERVICES.github.port, 8008);
   assert.match(SERVICES.role.url, /:8001$/);
   assert.match(SERVICES.auth.url, /:8002$/);
   assert.match(SERVICES.user.url, /:8003$/);
@@ -53,6 +55,7 @@ test("gateway and microservice ports are configured correctly", () => {
   assert.match(SERVICES.logs.url, /:8005$/);
   assert.match(SERVICES.hostinger.url, /:8006$/);
   assert.match(SERVICES.project.url, /:8007$/);
+  assert.match(SERVICES.github.url, /:8008$/);
 });
 
 test("requestIdMiddleware generates and propagates X-Request-Id", () => {
@@ -289,4 +292,187 @@ test("hostinger.service getWebsiteAnalytics returns real-time SSL, CDN, cache, a
   assert.equal(telemetry.filesSummary.hasRobotsTxt, true);
   assert.equal(telemetry.filesSummary.hasLlmsTxt, true);
   assert.equal(telemetry.order.plan.name, "hostinger_premium_v3");
+});
+
+test("github.service aggregates overview, pulls, issues, workflows and repo telemetry", async (t) => {
+  const seenAuth = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    seenAuth.push(init?.headers?.Authorization);
+    const u = String(url);
+    let body = [];
+    if (u.includes("/user/repos")) {
+      body = [
+        {
+          id: 1,
+          name: "meta-dashboard",
+          full_name: "Rstar-1/meta-dashboard",
+          owner: { login: "Rstar-1" },
+          private: false,
+          language: "JavaScript",
+          stargazers_count: 5,
+          forks_count: 1,
+          open_issues_count: 2,
+          default_branch: "main",
+          updated_at: "2026-12-07T10:00:00Z",
+        },
+      ];
+    } else if (u.includes("/repos/Rstar-1/meta-dashboard/pulls")) {
+      body = [{ id: 101, number: 12, title: "Add project workspace", state: "open", user: { login: "Rstar-1" }, updated_at: "2026-12-07T09:00:00Z" }];
+    } else if (u.includes("/repos/Rstar-1/meta-dashboard/issues")) {
+      body = [
+        { id: 201, number: 11, title: "Track bug", state: "open", user: { login: "Rstar-1" }, updated_at: "2026-12-07T08:00:00Z" },
+        { id: 202, number: 12, title: "PR duplicate", state: "open", pull_request: { url: "https://api.github.com/..." } },
+      ];
+    } else if (u.includes("/repos/Rstar-1/meta-dashboard/actions/runs")) {
+      body = { total_count: 1, workflow_runs: [{ id: 301, name: "CI Build", head_branch: "main", status: "completed", conclusion: "success", run_number: 42, created_at: "2026-12-07T07:00:00Z" }] };
+    } else if (u.includes("/repos/Rstar-1/meta-dashboard/commits")) {
+      body = [{ sha: "abcdef1234567", commit: { message: "feat: api", author: { name: "Raj", date: "2026-12-07T06:00:00Z" } } }];
+    } else if (u.includes("/repos/Rstar-1/meta-dashboard/branches")) {
+      body = [{ name: "main" }];
+    } else if (u.includes("/repos/Rstar-1/meta-dashboard")) {
+      body = { id: 1, name: "meta-dashboard", full_name: "Rstar-1/meta-dashboard", default_branch: "main", open_issues_count: 1, stargazers_count: 5 };
+    }
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+
+  const overview = await githubService.getOverview({ owner: "Rstar-1" }, "GITHUB_TOKEN=ghp_test_999");
+  assert.equal(overview.configured, true);
+  assert.equal(overview.summary.reposCount, 1);
+  assert.equal(overview.summary.pullsCount, 1);
+  assert.equal(overview.summary.openPullsCount, 1);
+  assert.equal(overview.summary.issuesCount, 1);
+  assert.equal(overview.summary.workflowsCount, 1);
+  assert.equal(overview.pulls[0].repository, "Rstar-1/meta-dashboard");
+  assert.ok(seenAuth.every((a) => a === "Bearer ghp_test_999"));
+
+  const details = await githubService.getRepoDetails("Rstar-1", "meta-dashboard", "ghp_test_999");
+  assert.equal(details.repository.full_name, "Rstar-1/meta-dashboard");
+  assert.equal(details.commits.length, 1);
+  assert.equal(details.workflows.length, 1);
+  assert.equal(details.branches.length, 1);
+});
+
+test("github.service merges user and owner repositories when GITHUB_REPO is omitted", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = String(url);
+    if (u.includes("/api/projects/internal/credentials/github")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            projectId: "PRJ-002",
+            projectTitle: "RSTAR GITHUB",
+            type: "github",
+            specs: {
+              GITHUB_TOKEN: "github_pat_scoped_token",
+              GITHUB_OWNER: "Rstar-1",
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("/user/repos")) {
+      return new Response(
+        JSON.stringify([
+          { id: 1, name: "storage", full_name: "Rstar-1/storage", owner: { login: "Rstar-1" }, private: true, updated_at: "2026-12-07T10:00:00Z" },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("/users/Rstar-1/repos")) {
+      return new Response(
+        JSON.stringify([
+          { id: 1, name: "storage", full_name: "Rstar-1/storage", owner: { login: "Rstar-1" }, private: false, updated_at: "2026-12-07T09:00:00Z" },
+          { id: 2, name: "Analytics", full_name: "Rstar-1/Analytics", owner: { login: "Rstar-1" }, private: false, updated_at: "2026-12-07T08:00:00Z" },
+          { id: 3, name: "Meta_Backend", full_name: "Rstar-1/Meta_Backend", owner: { login: "Rstar-1" }, private: false, updated_at: "2026-12-07T07:00:00Z" },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
+  });
+
+  const overview = await githubService.getOverview();
+  assert.equal(overview.owner, "Rstar-1");
+  assert.equal(overview.repo, null);
+  assert.equal(overview.summary.reposCount, 3);
+  assert.equal(overview.repos[0].full_name, "Rstar-1/storage");
+  assert.equal(overview.repos[0].private, true);
+  assert.deepEqual(
+    overview.repos.map((r) => r.name),
+    ["storage", "Analytics", "Meta_Backend"]
+  );
+});
+
+test("hostinger-service and github-service resolve tokens from project-service instead of dev.env", async (t) => {
+  process.env.GITHUB_TOKEN = "env_should_not_be_used_gh";
+  process.env.GITHUB_OWNER = "env_owner";
+  process.env.GITHUB_REPO = "env_repo";
+  process.env.HOSTINGER_TOKEN = "env_should_not_be_used_host";
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const u = String(url);
+    if (u.includes("/api/projects/internal/credentials/github")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            projectId: "PRJ-002",
+            projectTitle: "RSTAR GITHUB",
+            type: "github",
+            specs: {
+              GITHUB_TOKEN: "proj_gh_token_002",
+              GITHUB_OWNER: "Rstar-1",
+              GITHUB_REPO: "storage",
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("/api/projects/internal/credentials/hostinger")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            projectId: "PRJ-001",
+            projectTitle: "INRA HOSTING V1",
+            type: "hostinger",
+            specs: { HOSTINGER_TOKEN: "proj_host_token_001" },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("api.github.com")) {
+      assert.equal(init?.headers?.Authorization, "Bearer proj_gh_token_002");
+      if (u.includes("/user/repos")) {
+        return new Response(
+          JSON.stringify([{ id: 10, name: "storage", full_name: "Rstar-1/storage", owner: { login: "Rstar-1" }, private: false }]),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (u.includes("developers.hostinger.com")) {
+      assert.equal(init?.headers?.Authorization, "Bearer proj_host_token_001");
+      return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify([]), { status: 200, headers: { "content-type": "application/json" } });
+  });
+
+  const ghOverview = await githubService.getOverview();
+  assert.equal(ghOverview.source, "project-service");
+  assert.equal(ghOverview.project?.id, "PRJ-002");
+  assert.equal(ghOverview.owner, "Rstar-1");
+  assert.equal(ghOverview.repo, "storage");
+  assert.equal(ghOverview.repos.length, 1);
+
+  const hostOverview = await hostingerService.getOverview();
+  assert.equal(hostOverview.source, "project-service");
+  assert.equal(hostOverview.project?.id, "PRJ-001");
 });

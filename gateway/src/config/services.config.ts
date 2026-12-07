@@ -8,4 +8,5 @@ export const SERVICES = {
   logs: { name: "logs-service", url: GATEWAY_ENV.LOGS_SERVICE_URL, port: 8005 },
   hostinger: { name: "hostinger-service", url: GATEWAY_ENV.HOSTINGER_SERVICE_URL, port: 8006 },
   project: { name: "project-service", url: GATEWAY_ENV.PROJECT_SERVICE_URL, port: 8007 },
+  github: { name: "github-service", url: GATEWAY_ENV.GITHUB_SERVICE_URL, port: 8008 },
 } as const;

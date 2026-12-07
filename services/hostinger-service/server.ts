@@ -1,11 +1,21 @@
 import type { Server } from "http";
+import mongoose from "mongoose";
+import { connectDB } from "../../shared/config/db";
 import { logger } from "../../shared/utils";
 import app from "./src/app";
 import { SERVICE_ENV } from "./src/config/env";
 
 let server: Server | undefined;
 
-const start = (): void => {
+const start = async (): Promise<void> => {
+  try {
+    await connectDB();
+  } catch (error) {
+    logger.warn(
+      `⚠️ ${SERVICE_ENV.SERVICE_NAME} running without MongoDB (${error instanceof Error ? error.message : String(error)})`
+    );
+  }
+
   server = app.listen(SERVICE_ENV.PORT, () => {
     logger.info(`🚀 ${SERVICE_ENV.SERVICE_NAME} running on port ${SERVICE_ENV.PORT} [${SERVICE_ENV.NODE_ENV}]`);
   });
@@ -16,16 +26,25 @@ const start = (): void => {
   });
 };
 
-const shutdown = (signal: NodeJS.Signals): void => {
+const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
   logger.info(`🛑 ${SERVICE_ENV.SERVICE_NAME} ${signal} received`);
-  if (server) {
-    server.close(() => process.exit(0));
-  } else {
+  try {
+    if (server) {
+      await new Promise<void>((resolve, reject) =>
+        server!.close((err) => (err ? reject(err) : resolve()))
+      );
+    }
+    if (mongoose.connection.readyState !== mongoose.ConnectionStates.disconnected) {
+      await mongoose.connection.close();
+    }
     process.exit(0);
+  } catch (error) {
+    logger.error(`❌ Shutdown error: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(1);
   }
 };
 
 process.on("SIGINT", (signal) => void shutdown(signal));
 process.on("SIGTERM", (signal) => void shutdown(signal));
 
-start();
+void start();

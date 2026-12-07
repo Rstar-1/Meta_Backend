@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { PERMISSIONS } from "../../../../../shared/constants";
 import { authMiddleware, checkPermission, handleFormData } from "../../../../../shared/middlewares";
 import {
@@ -6,11 +6,25 @@ import {
   createProject,
   deleteProject,
   getProjectById,
+  getProjectCredentials,
   getProjects,
   updateProject,
 } from "./project.controller";
 
+const ALLOWED_INTERNAL_CALLERS = new Set(["github-service", "hostinger-service"]);
+
+const internalOrAuth = (req: Request, res: Response, next: NextFunction): void => {
+  const caller = String(req.header("x-internal-service") || "").trim().toLowerCase();
+  if (ALLOWED_INTERNAL_CALLERS.has(caller)) {
+    next();
+    return;
+  }
+  authMiddleware(req, res, next);
+};
+
 const router = Router();
+
+router.get("/internal/credentials/:type", internalOrAuth, getProjectCredentials);
 
 router.use(authMiddleware);
 

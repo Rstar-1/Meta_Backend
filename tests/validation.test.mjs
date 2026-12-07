@@ -28,6 +28,11 @@ const {
   parseSpecifications,
   normalizeProjectType,
 } = require("../dist/services/project-service/src/modules/projects/project.validation.js");
+const {
+  validateOwnerParam,
+  validateRepoParam,
+  parsePerPage,
+} = require("../dist/services/github-service/src/modules/github/github.validation.js");
 
 test("auth.validation accepts valid aliases and rejects missing fields", () => {
   assert.doesNotThrow(() =>
@@ -136,4 +141,16 @@ test("project.validation validates title, type aliases, and specifications", () 
 
   assert.doesNotThrow(() => validateUpdateProject({ title: "Updated", type: "hostinger" }));
   assert.throws(() => validateUpdateProject({ title: "   " }), /cannot be empty/i);
+});
+
+test("github.validation validates owner, repo, and per_page bounds", () => {
+  assert.equal(validateOwnerParam("Rstar-1"), "Rstar-1");
+  assert.throws(() => validateOwnerParam("-bad-owner"), /Valid GitHub owner/i);
+
+  assert.equal(validateRepoParam("meta_dashboard.v2"), "meta_dashboard.v2");
+  assert.throws(() => validateRepoParam("bad/repo"), /Valid GitHub repository/i);
+
+  assert.equal(parsePerPage("50"), 50);
+  assert.equal(parsePerPage("500", 30, 100), 100);
+  assert.equal(parsePerPage("abc", 30, 100), 30);
 });

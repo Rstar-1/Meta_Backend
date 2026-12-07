@@ -1,6 +1,7 @@
+import type { ParamsDictionary } from "express-serve-static-core";
 import { HTTP_STATUS } from "../../../../../shared/constants";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
-import { logger, successResponse, toBool } from "../../../../../shared/utils";
+import { logger, str, successResponse, toBool } from "../../../../../shared/utils";
 import type { DeleteQuery, ProjectBody, ProjectListQuery } from "./project.types";
 import * as service from "./project.service";
 import { validateCreateProject, validateUpdateProject } from "./project.validation";
@@ -69,6 +70,20 @@ export const bulkDeleteProjects: ApiHandler<EmptyParams, unknown> = async (req, 
     logger.warn(
       `BULK_DELETE_PROJECTS_FAILED: body=${JSON.stringify(req.body)} query=${JSON.stringify(req.query)} contentType=${req.headers["content-type"] ?? "none"}`
     );
+    next(error);
+  }
+};
+
+interface CredentialParams extends ParamsDictionary {
+  type: string;
+}
+
+export const getProjectCredentials: ApiHandler<CredentialParams> = async (req, res, next) => {
+  try {
+    const projectId = str((req.query as { projectId?: unknown } | undefined)?.projectId) || undefined;
+    const data = await service.getProjectCredentialsByType(req.params.type, projectId);
+    successResponse(res, data, "Project credentials fetched");
+  } catch (error) {
     next(error);
   }
 };

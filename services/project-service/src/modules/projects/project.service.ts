@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import { DOMAIN_EVENTS, eventBus } from "../../../../../shared/events";
-import { Project, User } from "../../../../../shared/models";
+import { Project, PROJECT_TYPES, type ProjectType, User } from "../../../../../shared/models";
 import {
   AppError,
   baseListFilter,
@@ -9,6 +9,7 @@ import {
   CREATOR_POPULATE,
   identifierFilter,
   isPermanent,
+  loadProjectCredentials,
   logger,
   pagedResult,
   readBulkIds,
@@ -70,6 +71,7 @@ export const createProject = async (data: ProjectBody, creatorIdentifier?: unkno
 
   await project.populate("createdBy", CREATOR_POPULATE);
   cache.invalidate("projects");
+  cache.invalidate("projects_credentials");
   logger.info(`PROJECT_CREATED: ${project.title} (${project.id})`);
   eventBus.publish(DOMAIN_EVENTS.PROJECT_CREATED, {
     entityId: project.id,
@@ -150,6 +152,7 @@ export const updateProject = async (identifier: string, data: ProjectBody) => {
   await project.populate("createdBy", CREATOR_POPULATE);
 
   cache.invalidate("projects");
+  cache.invalidate("projects_credentials");
   logger.info(`PROJECT_UPDATED: ${project.title} (${project.id})`);
   eventBus.publish(DOMAIN_EVENTS.PROJECT_UPDATED, {
     entityId: project.id,
@@ -162,6 +165,7 @@ export const deleteProject = async (identifier: string, permanent = false) => {
   const project = await findProject(identifier);
 
   cache.invalidate("projects");
+  cache.invalidate("projects_credentials");
   if (permanent || project.isDeleted) {
     await Project.deleteOne({ _id: project._id });
     logger.info(`PROJECT_PERMANENTLY_DELETED: ${project.title} (${project.id})`);
@@ -182,6 +186,7 @@ export const bulkDeleteProjects = async (body: unknown) => {
   if (matched.length === 0) throw AppError.notFound("No matching projects found");
 
   cache.invalidate("projects");
+  cache.invalidate("projects_credentials");
 
   if (isPermanent(body)) {
     await Project.deleteMany({ _id: { $in: matched.map((p) => p._id) } });
@@ -206,4 +211,21 @@ export const bulkDeleteProjects = async (body: unknown) => {
     permanentlyDeletedCount: hardIds.length,
     message: `${matched.length} project(s) processed (${softIds.length} moved to trash, ${hardIds.length} permanently deleted)`,
   };
+};
+
+export const getProjectCredentialsByType = async (rawType: string, projectId?: string) => {
+  const normalizedType = normalizeProjectType(rawType);
+  if (!normalizedType) {
+    throw AppError.badRequest(`Project type must be one of: ${PROJECT_TYPES.join(", ")}`);
+  }
+
+  return cache.wrap(
+    "projects_credentials",
+    { type: normalizedType, projectId: str(projectId) || "default" },
+    async () => {
+      const resolved = await loadProjectCredentials(normalizedType as ProjectType, projectId);
+      return resolved ?? { type: normalizedType, specifications: [], specs: {} };
+    },
+    30
+  );
 };

@@ -25,6 +25,7 @@ export interface Env {
   readonly LOGS_SERVICE_PORT: number;
   readonly HOSTINGER_SERVICE_PORT: number;
   readonly PROJECT_SERVICE_PORT: number;
+  readonly GITHUB_SERVICE_PORT: number;
   readonly ROLE_SERVICE_URL: string;
   readonly AUTH_SERVICE_URL: string;
   readonly USER_SERVICE_URL: string;
@@ -32,6 +33,7 @@ export interface Env {
   readonly LOGS_SERVICE_URL: string;
   readonly HOSTINGER_SERVICE_URL: string;
   readonly PROJECT_SERVICE_URL: string;
+  readonly GITHUB_SERVICE_URL: string;
   readonly HOSTINGER_TOKEN: string | undefined;
   readonly HOSTINGER_API_BASE_URL: string;
   readonly NODE_ENV: string;
@@ -65,6 +67,7 @@ export interface Env {
   readonly GITHUB_REPO: string;
   readonly GITHUB_BRANCH: string;
   readonly GITHUB_FOLDER: string;
+  readonly GITHUB_API_BASE_URL: string;
 }
 
 export const ENV: Env = Object.freeze({
@@ -77,6 +80,7 @@ export const ENV: Env = Object.freeze({
   LOGS_SERVICE_PORT: toNumber("LOGS_SERVICE_PORT", 8005),
   HOSTINGER_SERVICE_PORT: toNumber("HOSTINGER_SERVICE_PORT", 8006),
   PROJECT_SERVICE_PORT: toNumber("PROJECT_SERVICE_PORT", 8007),
+  GITHUB_SERVICE_PORT: toNumber("GITHUB_SERVICE_PORT", 8008),
   ROLE_SERVICE_URL: optional("ROLE_SERVICE_URL") ?? `http://localhost:${toNumber("ROLE_SERVICE_PORT", 8001)}`,
   AUTH_SERVICE_URL: optional("AUTH_SERVICE_URL") ?? `http://localhost:${toNumber("AUTH_SERVICE_PORT", 8002)}`,
   USER_SERVICE_URL: optional("USER_SERVICE_URL") ?? `http://localhost:${toNumber("USER_SERVICE_PORT", 8003)}`,
@@ -84,6 +88,7 @@ export const ENV: Env = Object.freeze({
   LOGS_SERVICE_URL: optional("LOGS_SERVICE_URL") ?? `http://localhost:${toNumber("LOGS_SERVICE_PORT", 8005)}`,
   HOSTINGER_SERVICE_URL: optional("HOSTINGER_SERVICE_URL") ?? `http://localhost:${toNumber("HOSTINGER_SERVICE_PORT", 8006)}`,
   PROJECT_SERVICE_URL: optional("PROJECT_SERVICE_URL") ?? `http://localhost:${toNumber("PROJECT_SERVICE_PORT", 8007)}`,
+  GITHUB_SERVICE_URL: optional("GITHUB_SERVICE_URL") ?? `http://localhost:${toNumber("GITHUB_SERVICE_PORT", 8008)}`,
   HOSTINGER_TOKEN: optional("HOSTINGER_TOKEN"),
   HOSTINGER_API_BASE_URL: optional("HOSTINGER_API_BASE_URL") ?? "https://developers.hostinger.com",
   NODE_ENV: envType,
@@ -117,4 +122,5 @@ export const ENV: Env = Object.freeze({
   GITHUB_REPO: optional("GITHUB_REPO") ?? "generic_images",
   GITHUB_BRANCH: optional("GITHUB_BRANCH") ?? "main",
   GITHUB_FOLDER: optional("GITHUB_FOLDER") ?? "ashmita",
+  GITHUB_API_BASE_URL: optional("GITHUB_API_BASE_URL") ?? "https://api.github.com",
 });

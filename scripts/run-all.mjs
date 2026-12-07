@@ -13,6 +13,7 @@ const services = [
   { name: "LOGS:8005", entry: path.join(rootDir, "dist/services/logs-service/server.js") },
   { name: "HOSTINGER:8006", entry: path.join(rootDir, "dist/services/hostinger-service/server.js") },
   { name: "PROJECT:8007", entry: path.join(rootDir, "dist/services/project-service/server.js") },
+  { name: "GITHUB:8008", entry: path.join(rootDir, "dist/services/github-service/server.js") },
   { name: "GATEWAY:5000", entry: path.join(rootDir, "dist/gateway/server.js") },
 ];
 
