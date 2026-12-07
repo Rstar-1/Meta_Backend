@@ -15,6 +15,9 @@ export const DOMAIN_EVENTS = {
   LEAD_CREATED: "lead.created",
   LEAD_UPDATED: "lead.updated",
   LEAD_DELETED: "lead.deleted",
+  PROJECT_CREATED: "project.created",
+  PROJECT_UPDATED: "project.updated",
+  PROJECT_DELETED: "project.deleted",
 } as const;
 
 export type DomainEventName = (typeof DOMAIN_EVENTS)[keyof typeof DOMAIN_EVENTS];

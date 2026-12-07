@@ -7,4 +7,5 @@ export const SERVICES = {
   leads: { name: "leads-service", url: GATEWAY_ENV.LEADS_SERVICE_URL, port: 8004 },
   logs: { name: "logs-service", url: GATEWAY_ENV.LOGS_SERVICE_URL, port: 8005 },
   hostinger: { name: "hostinger-service", url: GATEWAY_ENV.HOSTINGER_SERVICE_URL, port: 8006 },
+  project: { name: "project-service", url: GATEWAY_ENV.PROJECT_SERVICE_URL, port: 8007 },
 } as const;

@@ -28,6 +28,7 @@ router.get("/", (_req, res) => {
       leads: SERVICES.leads.url,
       logs: SERVICES.logs.url,
       hostinger: SERVICES.hostinger.url,
+      project: SERVICES.project.url,
     },
   });
 });
@@ -40,6 +41,7 @@ router.get("/health", async (_req, res) => {
     probeService(SERVICES.leads.name, SERVICES.leads.url),
     probeService(SERVICES.logs.name, SERVICES.logs.url),
     probeService(SERVICES.hostinger.name, SERVICES.hostinger.url),
+    probeService(SERVICES.project.name, SERVICES.project.url),
   ]);
 
   const allUp = downstream.every((s) => s.status === "up");

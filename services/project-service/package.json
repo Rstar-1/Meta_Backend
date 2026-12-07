@@ -1,0 +1,9 @@
+{
+  "name": "project-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "../../dist/services/project-service/server.js",
+  "scripts": {
+    "start": "node ../../dist/services/project-service/server.js"
+  }
+}

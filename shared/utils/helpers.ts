@@ -216,7 +216,7 @@ const extractIdValue = (item: unknown): string => {
   if (item && typeof item === "object") {
     const obj = item as Record<string, unknown>;
     return str(
-      obj._id ?? obj.id ?? obj.roleId ?? obj.userId ?? obj.leadId ?? obj.value ?? obj.key ?? obj.rolename ?? obj.name
+      obj._id ?? obj.id ?? obj.roleId ?? obj.userId ?? obj.leadId ?? obj.projectId ?? obj.value ?? obj.key ?? obj.rolename ?? obj.name
     );
   }
   return str(item);
@@ -267,8 +267,11 @@ export const readBulkIds = (body: unknown, altKey = "ids"): string[] => {
       "user_ids",
       "leadIds",
       "lead_ids",
+      "projectIds",
+      "project_ids",
       "selectedIds",
       "selectedRoleIds",
+      "selectedProjectIds",
       "selected",
       "deleteIds",
       "bulkIds",
@@ -277,6 +280,7 @@ export const readBulkIds = (body: unknown, altKey = "ids"): string[] => {
       "roles",
       "users",
       "leads",
+      "projects",
       "keys",
       "rows",
       "id",

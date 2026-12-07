@@ -27,6 +27,7 @@ test("shared exports expected models and excludes removed domain models", () => 
   assert.ok(shared.models.User);
   assert.ok(shared.models.Otp);
   assert.ok(shared.models.Lead);
+  assert.ok(shared.models.Project);
 
   assert.equal(shared.models.Blog, undefined);
   assert.equal(shared.models.BlogCategory, undefined);
@@ -44,12 +45,14 @@ test("gateway and microservice ports are configured correctly", () => {
   assert.equal(SERVICES.leads.port, 8004);
   assert.equal(SERVICES.logs.port, 8005);
   assert.equal(SERVICES.hostinger.port, 8006);
+  assert.equal(SERVICES.project.port, 8007);
   assert.match(SERVICES.role.url, /:8001$/);
   assert.match(SERVICES.auth.url, /:8002$/);
   assert.match(SERVICES.user.url, /:8003$/);
   assert.match(SERVICES.leads.url, /:8004$/);
   assert.match(SERVICES.logs.url, /:8005$/);
   assert.match(SERVICES.hostinger.url, /:8006$/);
+  assert.match(SERVICES.project.url, /:8007$/);
 });
 
 test("requestIdMiddleware generates and propagates X-Request-Id", () => {

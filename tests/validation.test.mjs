@@ -22,6 +22,12 @@ const {
   validateVpsAction,
   validateDnsUpdateBody,
 } = require("../dist/services/hostinger-service/src/modules/hostinger/hostinger.validation.js");
+const {
+  validateCreateProject,
+  validateUpdateProject,
+  parseSpecifications,
+  normalizeProjectType,
+} = require("../dist/services/project-service/src/modules/projects/project.validation.js");
 
 test("auth.validation accepts valid aliases and rejects missing fields", () => {
   assert.doesNotThrow(() =>
@@ -101,4 +107,33 @@ test("hostinger.validation validates domains, vps IDs, power actions, and DNS pa
 
   assert.doesNotThrow(() => validateDnsUpdateBody({ zone: [] }));
   assert.throws(() => validateDnsUpdateBody({}), /zone array/i);
+});
+
+test("project.validation validates title, type aliases, and specifications", () => {
+  assert.equal(normalizeProjectType("GitHub"), "github");
+  assert.equal(normalizeProjectType("social"), "socialmedia");
+  assert.equal(normalizeProjectType("Social Media"), "socialmedia");
+  assert.equal(normalizeProjectType("invalid"), undefined);
+
+  assert.deepEqual(
+    parseSpecifications([
+      { name: "GITHUB_TOKEN", token: "tok_123" },
+      { name: "", token: "" },
+    ]),
+    [{ name: "GITHUB_TOKEN", token: "tok_123" }]
+  );
+  assert.throws(() => parseSpecifications([{ name: "GITHUB_TOKEN", token: "" }]), /requires both name and token/i);
+
+  assert.doesNotThrow(() =>
+    validateCreateProject({
+      title: "Meta Backend",
+      type: "github",
+      specifications: [{ name: "GITHUB_OWNER", token: "Rstar-1" }],
+    })
+  );
+  assert.throws(() => validateCreateProject({}), /Project title is required/i);
+  assert.throws(() => validateCreateProject({ title: "Demo", type: "unknown" }), /Project type must be one of/i);
+
+  assert.doesNotThrow(() => validateUpdateProject({ title: "Updated", type: "hostinger" }));
+  assert.throws(() => validateUpdateProject({ title: "   " }), /cannot be empty/i);
 });

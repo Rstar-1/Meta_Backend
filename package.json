@@ -15,6 +15,7 @@
     "leads:start": "node dist/services/leads-service/server.js",
     "logs:start": "node dist/services/logs-service/server.js",
     "hostinger:start": "node dist/services/hostinger-service/server.js",
+    "project:start": "node dist/services/project-service/server.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs"
   },
