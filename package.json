@@ -16,6 +16,10 @@
     "hostinger:start": "node dist/services/hostinger-service/server.js",
     "project:start": "node dist/services/project-service/server.js",
     "github:start": "node dist/services/github-service/server.js",
+    "social:start": "node dist/services/social-service/server.js",
+    "blog:start": "node dist/services/blog-service/server.js",
+    "product:start": "node dist/services/product-service/server.js",
+    "seo:start": "node dist/services/seo-service/server.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs"
   },
@@ -35,8 +39,7 @@
     "morgan": "^1.12.1",
     "multer": "^2.5.0",
     "nodemailer": "^10.6.1",
-    "razorpay": "^2.9.8",
-    "twilio": "^6.3.1"
+    "razorpay": "^2.9.8"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",

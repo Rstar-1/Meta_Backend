@@ -11,7 +11,7 @@ import {
   updateProject,
 } from "./project.controller";
 
-const ALLOWED_INTERNAL_CALLERS = new Set(["github-service", "hostinger-service"]);
+const ALLOWED_INTERNAL_CALLERS = new Set(["github-service", "hostinger-service", "social-service", "auth-service"]);
 
 const internalOrAuth = (req: Request, res: Response, next: NextFunction): void => {
   const caller = String(req.header("x-internal-service") || "").trim().toLowerCase();

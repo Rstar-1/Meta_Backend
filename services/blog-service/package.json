@@ -1,0 +1,9 @@
+{
+  "name": "blog-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "../../dist/services/blog-service/server.js",
+  "scripts": {
+    "start": "node ../../dist/services/blog-service/server.js"
+  }
+}

@@ -1,0 +1,184 @@
+import { DOMAIN_EVENTS, eventBus } from "../../../../../shared/events";
+import { Blog, BlogCategory } from "../../../../../shared/models";
+import {
+  AppError,
+  baseListFilter,
+  bulkFilter,
+  cache,
+  CREATOR_POPULATE,
+  exactCi,
+  identifierFilter,
+  isPermanent,
+  logger,
+  pagedResult,
+  readBulkIds,
+  readPagination,
+  resolveUserObjectId,
+  searchFilter,
+  str,
+  toBool,
+  toNumber,
+} from "../../../../../shared/utils";
+import type { BlogCategoryBody, BlogCategoryListQuery } from "./blogCategory.types";
+
+const CACHE_NS = "blog-categories";
+const categoryName = (data: BlogCategoryBody) => str(data.categoryName || data.name);
+
+const findCategory = async (identifier: string) => {
+  const category = await BlogCategory.findOne(
+    identifierFilter(identifier, (v) => [{ categoryName: exactCi(v) }])
+  );
+  if (!category) throw AppError.notFound("Category not found");
+  return category;
+};
+
+const blogCountsByCategory = async (): Promise<Map<string, number>> => {
+  const counts = await Blog.aggregate<{ _id: unknown; count: number }>([
+    { $match: { isDeleted: false } },
+    { $group: { _id: "$categoryId", count: { $sum: 1 } } },
+  ]);
+  return new Map(counts.map((c) => [String(c._id), c.count]));
+};
+
+export const createBlogCategory = async (data: BlogCategoryBody, createdBy?: string) => {
+  const name = categoryName(data);
+  if (!name) throw AppError.badRequest("Category name is required");
+
+  const existing = await BlogCategory.findOne({ categoryName: exactCi(name) });
+  if (existing) {
+    if (!existing.isDeleted) throw AppError.conflict(`Category "${name}" already exists`);
+    existing.isDeleted = false;
+    existing.isActive = data.isActive !== undefined ? toBool(data.isActive) : true;
+    if (data.count !== undefined) existing.count = Math.max(0, toNumber(data.count));
+    await existing.save();
+    cache.invalidate(CACHE_NS);
+    eventBus.publish(DOMAIN_EVENTS.BLOG_CATEGORY_CREATED, { entityId: existing.id });
+    logger.info(`BLOG_CATEGORY_RESTORED_AND_UPDATED: ${existing.categoryName} (${existing.id})`);
+    return existing;
+  }
+
+  const id = str(data.id);
+  if (id && (await BlogCategory.exists({ id }))) {
+    throw AppError.conflict(`Category with ID ${id} already exists`);
+  }
+
+  const creatorId = await resolveUserObjectId(createdBy);
+  const category = await BlogCategory.create({
+    ...(id ? { id } : {}),
+    categoryName: name,
+    count: Math.max(0, toNumber(data.count)),
+    isActive: data.isActive !== undefined ? toBool(data.isActive) : true,
+    createdBy: creatorId ?? null,
+  });
+
+  cache.invalidate(CACHE_NS);
+  eventBus.publish(DOMAIN_EVENTS.BLOG_CATEGORY_CREATED, { entityId: category.id });
+  logger.info(`BLOG_CATEGORY_CREATED: ${category.categoryName} (${category.id})`);
+  return category.populate("createdBy", CREATOR_POPULATE);
+};
+
+export const getBlogCategories = async (query: BlogCategoryListQuery = {}) => {
+  const cacheKey = cache.makeKey(CACHE_NS, { ...query });
+  const cached = cache.get(cacheKey);
+  if (cached) return cached;
+
+  const filter = { ...baseListFilter(query), ...searchFilter(query.search, ["id", "categoryName"]) };
+  const paging = readPagination(query, 10, false);
+  const countMap = await blogCountsByCategory();
+
+  const base = BlogCategory.find(filter).populate("createdBy", CREATOR_POPULATE).sort({ createdAt: -1 });
+  const [categories, total] = await Promise.all([
+    (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
+    paging.isPaginated ? BlogCategory.countDocuments(filter) : Promise.resolve(0),
+  ]);
+
+  const withCounts = categories.map((c) => ({ ...c, count: countMap.get(String(c._id)) ?? c.count ?? 0 }));
+  const result = paging.isPaginated ? pagedResult("categories", withCounts, total, paging) : withCounts;
+  cache.set(cacheKey, result);
+  return result;
+};
+
+export const getBlogCategoryById = async (identifier: string) => {
+  const category = await findCategory(identifier);
+  await category.populate("createdBy", CREATOR_POPULATE);
+  const count = await Blog.countDocuments({ categoryId: category._id, isDeleted: false });
+  return { ...category.toObject(), count };
+};
+
+export const updateBlogCategory = async (identifier: string, data: BlogCategoryBody) => {
+  const category = await findCategory(identifier);
+
+  const name = categoryName(data);
+  if (name) {
+    if (await BlogCategory.exists({ categoryName: exactCi(name), _id: { $ne: category._id }, isDeleted: false })) {
+      throw AppError.conflict(`Category "${name}" already exists`);
+    }
+    category.categoryName = name;
+  }
+
+  const newId = str(data.id);
+  if (newId && newId !== category.id) {
+    if (await BlogCategory.exists({ id: newId, _id: { $ne: category._id } })) {
+      throw AppError.conflict(`Category with ID ${newId} already exists`);
+    }
+    category.id = newId;
+  }
+
+  if (data.count !== undefined) category.count = Math.max(0, toNumber(data.count));
+  if (data.isActive !== undefined) category.isActive = toBool(data.isActive);
+  if (data.isDeleted !== undefined) category.isDeleted = toBool(data.isDeleted);
+
+  await category.save();
+  cache.invalidate(CACHE_NS);
+  cache.invalidate("blogs");
+  eventBus.publish(DOMAIN_EVENTS.BLOG_CATEGORY_UPDATED, { entityId: category.id });
+  logger.info(`BLOG_CATEGORY_UPDATED: ${category.categoryName} (${category.id})`);
+  return category.populate("createdBy", CREATOR_POPULATE);
+};
+
+export const deleteBlogCategory = async (identifier: string) => {
+  const category = await findCategory(identifier);
+
+  if (category.isDeleted) {
+    await BlogCategory.deleteOne({ _id: category._id });
+    cache.invalidate(CACHE_NS);
+    eventBus.publish(DOMAIN_EVENTS.BLOG_CATEGORY_DELETED, { entityId: category.id });
+    logger.info(`BLOG_CATEGORY_PERMANENTLY_DELETED: ${category.categoryName} (${category.id})`);
+    return { deleted: true, message: `Category ${category.categoryName} permanently removed` };
+  }
+
+  category.isDeleted = true;
+  await category.save();
+  cache.invalidate(CACHE_NS);
+  eventBus.publish(DOMAIN_EVENTS.BLOG_CATEGORY_DELETED, { entityId: category.id });
+  logger.info(`BLOG_CATEGORY_DELETED: ${category.categoryName} (${category.id})`);
+  return { deleted: true, message: `Category ${category.categoryName} deleted successfully` };
+};
+
+export const bulkDeleteBlogCategories = async (body: unknown) => {
+  const ids = readBulkIds(body, "categoryIds");
+  const matched = await BlogCategory.find(bulkFilter(ids, ["categoryName"]));
+  if (matched.length === 0) throw AppError.notFound("No matching categories found");
+
+  if (isPermanent(body)) {
+    await BlogCategory.deleteMany({ _id: { $in: matched.map((c) => c._id) } });
+    cache.invalidate(CACHE_NS);
+    eventBus.publish(DOMAIN_EVENTS.BLOG_CATEGORY_DELETED, { metadata: { count: matched.length, permanent: true } });
+    return { deleted: true, totalCount: matched.length, message: `${matched.length} category(s) permanently deleted` };
+  }
+
+  const hardIds = matched.filter((c) => c.isDeleted).map((c) => c._id);
+  const softIds = matched.filter((c) => !c.isDeleted).map((c) => c._id);
+  if (hardIds.length) await BlogCategory.deleteMany({ _id: { $in: hardIds } });
+  if (softIds.length) await BlogCategory.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } });
+
+  cache.invalidate(CACHE_NS);
+  eventBus.publish(DOMAIN_EVENTS.BLOG_CATEGORY_DELETED, { metadata: { count: matched.length } });
+  return {
+    deleted: true,
+    totalCount: matched.length,
+    softDeletedCount: softIds.length,
+    permanentlyDeletedCount: hardIds.length,
+    message: `${matched.length} category(s) processed (${softIds.length} moved to trash, ${hardIds.length} permanently deleted)`,
+  };
+};

@@ -1,5 +1,17 @@
 import { Router } from "express";
-import { authProxy, githubProxy, hostingerProxy, leadsProxy, projectProxy, roleProxy, userProxy } from "../proxies";
+import {
+  authProxy,
+  blogProxy,
+  githubProxy,
+  hostingerProxy,
+  leadsProxy,
+  productProxy,
+  projectProxy,
+  roleProxy,
+  seoProxy,
+  socialProxy,
+  userProxy,
+} from "../proxies";
 import healthRoutes from "./health.routes";
 
 const router = Router();
@@ -13,5 +25,12 @@ router.use("/api/leads", leadsProxy);
 router.use("/api/hostinger", hostingerProxy);
 router.use("/api/projects", projectProxy);
 router.use("/api/github", githubProxy);
+router.use("/api/social", socialProxy);
+router.use("/api/blogs", blogProxy);
+router.use("/api/blog-categories", blogProxy);
+router.use("/api/products", productProxy);
+router.use("/api/categories", productProxy);
+router.use("/api/product-categories", productProxy);
+router.use("/api/seo", seoProxy);
 
 export default router;

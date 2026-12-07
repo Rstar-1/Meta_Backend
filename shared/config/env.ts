@@ -25,6 +25,10 @@ export interface Env {
   readonly HOSTINGER_SERVICE_PORT: number;
   readonly PROJECT_SERVICE_PORT: number;
   readonly GITHUB_SERVICE_PORT: number;
+  readonly SOCIAL_SERVICE_PORT: number;
+  readonly BLOG_SERVICE_PORT: number;
+  readonly PRODUCT_SERVICE_PORT: number;
+  readonly SEO_SERVICE_PORT: number;
   readonly ROLE_SERVICE_URL: string;
   readonly AUTH_SERVICE_URL: string;
   readonly USER_SERVICE_URL: string;
@@ -32,6 +36,10 @@ export interface Env {
   readonly HOSTINGER_SERVICE_URL: string;
   readonly PROJECT_SERVICE_URL: string;
   readonly GITHUB_SERVICE_URL: string;
+  readonly SOCIAL_SERVICE_URL: string;
+  readonly BLOG_SERVICE_URL: string;
+  readonly PRODUCT_SERVICE_URL: string;
+  readonly SEO_SERVICE_URL: string;
   readonly HOSTINGER_API_BASE_URL: string;
   readonly GITHUB_API_BASE_URL: string;
   readonly NODE_ENV: string;
@@ -46,6 +54,9 @@ export interface Env {
   readonly GITHUB_REPO: string;
   readonly GITHUB_BRANCH: string;
   readonly GITHUB_FOLDER: string;
+  readonly META_APP_ID: string | undefined;
+  readonly META_APP_SECRET: string | undefined;
+  readonly META_GRAPH_VERSION: string;
 }
 
 export const ENV: Env = Object.freeze({
@@ -58,6 +69,10 @@ export const ENV: Env = Object.freeze({
   HOSTINGER_SERVICE_PORT: toNumber("HOSTINGER_SERVICE_PORT", 8006),
   PROJECT_SERVICE_PORT: toNumber("PROJECT_SERVICE_PORT", 8007),
   GITHUB_SERVICE_PORT: toNumber("GITHUB_SERVICE_PORT", 8008),
+  SOCIAL_SERVICE_PORT: toNumber("SOCIAL_SERVICE_PORT", 8009),
+  BLOG_SERVICE_PORT: toNumber("BLOG_SERVICE_PORT", 8010),
+  PRODUCT_SERVICE_PORT: toNumber("PRODUCT_SERVICE_PORT", 8011),
+  SEO_SERVICE_PORT: toNumber("SEO_SERVICE_PORT", 8012),
   ROLE_SERVICE_URL: optional("ROLE_SERVICE_URL") ?? `http://localhost:${toNumber("ROLE_SERVICE_PORT", 8001)}`,
   AUTH_SERVICE_URL: optional("AUTH_SERVICE_URL") ?? `http://localhost:${toNumber("AUTH_SERVICE_PORT", 8002)}`,
   USER_SERVICE_URL: optional("USER_SERVICE_URL") ?? `http://localhost:${toNumber("USER_SERVICE_PORT", 8003)}`,
@@ -65,6 +80,10 @@ export const ENV: Env = Object.freeze({
   HOSTINGER_SERVICE_URL: optional("HOSTINGER_SERVICE_URL") ?? `http://localhost:${toNumber("HOSTINGER_SERVICE_PORT", 8006)}`,
   PROJECT_SERVICE_URL: optional("PROJECT_SERVICE_URL") ?? `http://localhost:${toNumber("PROJECT_SERVICE_PORT", 8007)}`,
   GITHUB_SERVICE_URL: optional("GITHUB_SERVICE_URL") ?? `http://localhost:${toNumber("GITHUB_SERVICE_PORT", 8008)}`,
+  SOCIAL_SERVICE_URL: optional("SOCIAL_SERVICE_URL") ?? `http://localhost:${toNumber("SOCIAL_SERVICE_PORT", 8009)}`,
+  BLOG_SERVICE_URL: optional("BLOG_SERVICE_URL") ?? `http://localhost:${toNumber("BLOG_SERVICE_PORT", 8010)}`,
+  PRODUCT_SERVICE_URL: optional("PRODUCT_SERVICE_URL") ?? `http://localhost:${toNumber("PRODUCT_SERVICE_PORT", 8011)}`,
+  SEO_SERVICE_URL: optional("SEO_SERVICE_URL") ?? `http://localhost:${toNumber("SEO_SERVICE_PORT", 8012)}`,
   HOSTINGER_API_BASE_URL: optional("HOSTINGER_API_BASE_URL") ?? "https://developers.hostinger.com",
   GITHUB_API_BASE_URL: optional("GITHUB_API_BASE_URL") ?? "https://api.github.com",
   NODE_ENV: envType,
@@ -79,4 +98,7 @@ export const ENV: Env = Object.freeze({
   GITHUB_REPO: optional("GITHUB_REPO") ?? "generic_images",
   GITHUB_BRANCH: optional("GITHUB_BRANCH") ?? "main",
   GITHUB_FOLDER: optional("GITHUB_FOLDER") ?? "ashmita",
+  META_APP_ID: optional("META_APP_ID"),
+  META_APP_SECRET: optional("META_APP_SECRET"),
+  META_GRAPH_VERSION: optional("META_GRAPH_VERSION") ?? "v22.0",
 });

@@ -29,6 +29,10 @@ router.get("/", (_req, res) => {
       hostinger: SERVICES.hostinger.url,
       project: SERVICES.project.url,
       github: SERVICES.github.url,
+      social: SERVICES.social.url,
+      blog: SERVICES.blog.url,
+      product: SERVICES.product.url,
+      seo: SERVICES.seo.url,
     },
   });
 });
@@ -42,6 +46,10 @@ router.get("/health", async (_req, res) => {
     probeService(SERVICES.hostinger.name, SERVICES.hostinger.url),
     probeService(SERVICES.project.name, SERVICES.project.url),
     probeService(SERVICES.github.name, SERVICES.github.url),
+    probeService(SERVICES.social.name, SERVICES.social.url),
+    probeService(SERVICES.blog.name, SERVICES.blog.url),
+    probeService(SERVICES.product.name, SERVICES.product.url),
+    probeService(SERVICES.seo.name, SERVICES.seo.url),
   ]);
 
   const allUp = downstream.every((s) => s.status === "up");

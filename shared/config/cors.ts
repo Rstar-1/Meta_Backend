@@ -13,6 +13,9 @@ export const corsOptions: CorsOptions = {
     "X-Hostinger-Token",
     "X-Github-Token",
     "X-Project-Id",
+    "X-Youtube-Token",
+    "X-Facebook-Token",
+    "X-Instagram-Token",
   ],
   exposedHeaders: ["Content-Range", "X-Content-Range", "X-Request-Id"],
 };

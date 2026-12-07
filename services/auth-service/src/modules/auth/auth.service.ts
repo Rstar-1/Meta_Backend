@@ -1,13 +1,41 @@
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
+import mongoose from "mongoose";
 import { ENV } from "../../../../../shared/config/env";
 import { messages, PERMISSIONS, roles } from "../../../../../shared/constants";
 import { DOMAIN_EVENTS, eventBus } from "../../../../../shared/events";
 import { hasPermission } from "../../../../../shared/middlewares";
-import { Otp, Role, User } from "../../../../../shared/models";
+import { Otp, Project, Role, User, type UserDocument } from "../../../../../shared/models";
 import type { AuthUser } from "../../../../../shared/types/express";
-import { AppError, isObjectId, jwt, parseAddress, parseSocial, resolveRole, str, toBool, userWithRole } from "../../../../../shared/utils";
+import {
+  AppError,
+  fetchProjectCredentialsFromService,
+  isObjectId,
+  jwt,
+  logger,
+  parseAddress,
+  parseSocial,
+  resolveRole,
+  str,
+  toBool,
+  userWithRole,
+} from "../../../../../shared/utils";
 import { generateAndSendOtp, verifyOtp } from "../otp/otp.service";
-import type { ContactBody, LoginBody, RegisterBody, ResetPasswordBody, VerifyOtpBody } from "./auth.types";
+import type {
+  ContactBody,
+  LoginBody,
+  OAuthCallbackBody,
+  OAuthProvider,
+  OAuthUrlQuery,
+  RegisterBody,
+  ResetPasswordBody,
+  VerifyOtpBody,
+} from "./auth.types";
+import {
+  validateOAuthCallback,
+  validateOAuthProvider,
+  validateOAuthUrlQuery,
+} from "./auth.validation";
 
 const normalizeContact = ({ email, mobile }: ContactBody) => ({
   email: email ? str(email).toLowerCase() : undefined,
@@ -136,28 +164,10 @@ export const verifyRegisterOtp = async (body: VerifyOtpBody) => {
   return { message: "User verified successfully", user: userWithRole(user, roleDoc) };
 };
 
-export const loginUser = async (body: LoginBody) => {
-  if (!body.password) throw AppError.badRequest("Password required");
-
-  const or = contactOr(normalizeContact(body));
-  if (or.length === 0) throw AppError.badRequest("Email or mobile is required");
-
-  const user = await User.findOne({ isDeleted: false, $or: or }).select("+password");
-  if (!user) throw AppError.notFound(messages.USER_NOT_FOUND);
-  if (!user.isActive) throw AppError.forbidden("Inactive user");
-  if (!user.isOtpVerified) throw AppError.forbidden("Verify OTP first");
-
-  const match = await bcrypt.compare(body.password, user.password);
-  if (!match) {
-    user.loginAttempts = (user.loginAttempts ?? 0) + 1;
-    await user.save();
-    throw AppError.unauthorized(messages.INVALID_CREDENTIALS);
-  }
-
-  user.loginAttempts = 0;
-  user.lastLogin = new Date();
-  await user.save();
-
+const buildAuthSession = async (
+  user: UserDocument,
+  provider?: OAuthProvider
+) => {
   let roleDoc =
     user.roleId && isObjectId(user.roleId)
       ? await Role.findOne({ _id: user.roleId, isDeleted: false })
@@ -185,8 +195,36 @@ export const loginUser = async (body: LoginBody) => {
     ENV.JWT_EXPIRES_IN
   );
 
-  eventBus.publish(DOMAIN_EVENTS.AUTH_LOGGED_IN, { entityId: user.id, metadata: { role: summary.role } });
+  eventBus.publish(DOMAIN_EVENTS.AUTH_LOGGED_IN, {
+    entityId: user.id,
+    metadata: { role: summary.role, ...(provider ? { provider } : {}) },
+  });
   return { user: summary, token };
+};
+
+export const loginUser = async (body: LoginBody) => {
+  if (!body.password) throw AppError.badRequest("Password required");
+
+  const or = contactOr(normalizeContact(body));
+  if (or.length === 0) throw AppError.badRequest("Email or mobile is required");
+
+  const user = await User.findOne({ isDeleted: false, $or: or }).select("+password");
+  if (!user) throw AppError.notFound(messages.USER_NOT_FOUND);
+  if (!user.isActive) throw AppError.forbidden("Inactive user");
+  if (!user.isOtpVerified) throw AppError.forbidden("Verify OTP first");
+
+  const match = await bcrypt.compare(body.password, user.password);
+  if (!match) {
+    user.loginAttempts = (user.loginAttempts ?? 0) + 1;
+    await user.save();
+    throw AppError.unauthorized(messages.INVALID_CREDENTIALS);
+  }
+
+  user.loginAttempts = 0;
+  user.lastLogin = new Date();
+  await user.save();
+
+  return buildAuthSession(user);
 };
 
 export const logoutUser = async () => ({ message: "Logout successful" });
@@ -282,4 +320,463 @@ export const resetPassword = async (
   eventBus.publish(DOMAIN_EVENTS.AUTH_PASSWORD_RESET, { entityId: user.id });
 
   return { message: "Password reset successfully" };
+};
+
+const META_DIALOG_BASE = "https://www.facebook.com";
+const META_GRAPH_BASE = "https://graph.facebook.com";
+const OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
+
+const OAUTH_SCOPES: Record<OAuthProvider, string[]> = {
+  facebook: [
+    "email",
+    "public_profile",
+    "pages_show_list",
+    "pages_read_engagement",
+    "pages_manage_posts",
+    "read_insights",
+  ],
+  instagram: [
+    "email",
+    "public_profile",
+    "instagram_basic",
+    "instagram_content_publish",
+    "instagram_manage_insights",
+    "pages_show_list",
+    "pages_read_engagement",
+  ],
+};
+
+interface MetaOAuthConfig {
+  appId: string;
+  appSecret: string;
+  graphVersion: string;
+  projectId?: string;
+}
+
+interface MetaPageAccount {
+  id: string;
+  name?: string;
+  access_token?: string;
+  instagram_business_account?: {
+    id: string;
+    username?: string;
+    name?: string;
+  };
+}
+
+interface MetaUserProfile {
+  id: string;
+  name?: string;
+  email?: string;
+  picture?: { data?: { url?: string } };
+}
+
+const signStatePayload = (encodedPayload: string): string =>
+  crypto.createHmac("sha256", ENV.JWT_SECRET).update(encodedPayload).digest("base64url");
+
+export const createOAuthState = (provider: OAuthProvider, projectId?: string): string => {
+  const payload = Buffer.from(
+    JSON.stringify({
+      p: provider,
+      ...(projectId ? { pid: projectId } : {}),
+      n: crypto.randomBytes(12).toString("hex"),
+      t: Date.now(),
+    }),
+    "utf8"
+  ).toString("base64url");
+  return `${payload}.${signStatePayload(payload)}`;
+};
+
+export const verifyOAuthState = (
+  stateRaw: string | undefined,
+  expectedProvider: OAuthProvider
+): { projectId?: string } => {
+  if (!stateRaw) return {};
+  const parts = stateRaw.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw AppError.badRequest("Invalid OAuth state parameter");
+  }
+  const [payloadPart, signaturePart] = parts;
+  const expectedSig = signStatePayload(payloadPart);
+  const sigBuf = Buffer.from(signaturePart);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    throw AppError.badRequest("Invalid OAuth state signature");
+  }
+
+  let parsed: { p?: string; pid?: string; t?: number };
+  try {
+    parsed = JSON.parse(Buffer.from(payloadPart, "base64url").toString("utf8")) as {
+      p?: string;
+      pid?: string;
+      t?: number;
+    };
+  } catch {
+    throw AppError.badRequest("Malformed OAuth state payload");
+  }
+
+  if (parsed.p !== expectedProvider) {
+    throw AppError.badRequest("OAuth state provider mismatch");
+  }
+  if (typeof parsed.t === "number" && Date.now() - parsed.t > OAUTH_STATE_TTL_MS) {
+    throw AppError.badRequest("OAuth login session expired. Please try again.");
+  }
+
+  return { projectId: str(parsed.pid) || undefined };
+};
+
+const specsFromList = (items?: Array<{ name?: string; token?: string }>): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const item of Array.isArray(items) ? items : []) {
+    const key = str(item?.name).toUpperCase();
+    const val = str(item?.token);
+    if (key && val) out[key] = val;
+  }
+  return out;
+};
+
+const pickMetaAppId = (provider: OAuthProvider, specs: Record<string, string>): string =>
+  provider === "instagram"
+    ? str(specs.INSTAGRAM_APP_ID) ||
+      str(specs.META_APP_ID) ||
+      str(specs.FACEBOOK_APP_ID) ||
+      str(process.env.INSTAGRAM_APP_ID) ||
+      str(process.env.META_APP_ID) ||
+      str(process.env.FACEBOOK_APP_ID)
+    : str(specs.META_APP_ID) ||
+      str(specs.FACEBOOK_APP_ID) ||
+      str(process.env.META_APP_ID) ||
+      str(process.env.FACEBOOK_APP_ID);
+
+const pickMetaAppSecret = (provider: OAuthProvider, specs: Record<string, string>): string =>
+  provider === "instagram"
+    ? str(specs.INSTAGRAM_APP_SECRET) ||
+      str(specs.META_APP_SECRET) ||
+      str(specs.FACEBOOK_APP_SECRET) ||
+      str(process.env.INSTAGRAM_APP_SECRET) ||
+      str(process.env.META_APP_SECRET) ||
+      str(process.env.FACEBOOK_APP_SECRET)
+    : str(specs.META_APP_SECRET) ||
+      str(specs.FACEBOOK_APP_SECRET) ||
+      str(process.env.META_APP_SECRET) ||
+      str(process.env.FACEBOOK_APP_SECRET);
+
+const resolveMetaOAuthConfig = async (
+  provider: OAuthProvider,
+  projectId?: string,
+  requireSecret = false
+): Promise<MetaOAuthConfig> => {
+  const projectCreds = await fetchProjectCredentialsFromService("socialmedia", projectId, "auth-service");
+  let specs: Record<string, string> = projectCreds?.specs ?? {};
+  let resolvedProjectId = projectCreds?.projectId || projectId;
+
+  let appId = pickMetaAppId(provider, specs);
+  let appSecret = pickMetaAppSecret(provider, specs);
+
+  if ((!appId || (requireSecret && !appSecret)) && mongoose.connection.readyState === mongoose.ConnectionStates.connected) {
+    const socialProjects = await Project.find({ type: "socialmedia", isActive: true, isDeleted: false })
+      .sort({ createdAt: -1 })
+      .select("id specifications")
+      .lean();
+    for (const proj of socialProjects) {
+      const candidateSpecs = specsFromList(proj.specifications);
+      const candidateId = pickMetaAppId(provider, candidateSpecs);
+      const candidateSecret = pickMetaAppSecret(provider, candidateSpecs);
+      if (candidateId && (!requireSecret || candidateSecret)) {
+        specs = candidateSpecs;
+        appId = candidateId;
+        appSecret = candidateSecret;
+        resolvedProjectId = str(proj.id) || String(proj._id);
+        break;
+      }
+    }
+  }
+
+  const graphVersion = str(specs.META_GRAPH_VERSION) || str(process.env.META_GRAPH_VERSION) || "v22.0";
+
+  if (!appId) {
+    throw AppError.badRequest(
+      "META_APP_ID is not configured. Add META_APP_ID in an active Social Media project or env/dev.env."
+    );
+  }
+  if (requireSecret && !appSecret) {
+    throw AppError.badRequest(
+      "META_APP_SECRET is not configured. Add META_APP_SECRET in an active Social Media project or env/dev.env."
+    );
+  }
+
+  return {
+    appId,
+    appSecret,
+    graphVersion,
+    projectId: resolvedProjectId,
+  };
+};
+
+const fetchMetaJson = async <T = Record<string, unknown>>(url: string): Promise<T> => {
+  const res = await fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = (await res.json().catch(() => ({}))) as T & {
+    error?: { message?: string; code?: number };
+  };
+  if (!res.ok || data?.error) {
+    throw AppError.badRequest(
+      data?.error?.message || `Meta Graph API request failed with status ${res.status}`
+    );
+  }
+  return data;
+};
+
+const upsertSocialMediaProjectFromOAuth = async (params: {
+  provider: OAuthProvider;
+  userObjectId: mongoose.Types.ObjectId;
+  fullname: string;
+  metaProfile: MetaUserProfile;
+  accessToken: string;
+  pages: MetaPageAccount[];
+  config: MetaOAuthConfig;
+}): Promise<void> => {
+  if (mongoose.connection.readyState !== mongoose.ConnectionStates.connected) return;
+
+  const firstPage = params.pages[0];
+  const igPage = params.pages.find((p) => p.instagram_business_account?.id);
+  const igAccount = igPage?.instagram_business_account;
+  const igToken = str(igPage?.access_token) || params.accessToken;
+
+  const updates: Record<string, string> = {
+    META_USER_ID: params.metaProfile.id,
+    META_ACCESS_TOKEN: params.accessToken,
+    META_APP_ID: params.config.appId,
+    META_APP_SECRET: params.config.appSecret,
+    META_GRAPH_VERSION: params.config.graphVersion,
+  };
+  if (firstPage?.id) updates.FACEBOOK_PAGE_ID = firstPage.id;
+  if (firstPage?.access_token) updates.FACEBOOK_PAGE_ACCESS_TOKEN = firstPage.access_token;
+  if (igAccount?.id) {
+    updates.INSTAGRAM_BUSINESS_ACCOUNT_ID = igAccount.id;
+    updates.INSTAGRAM_ACCESS_TOKEN = igToken;
+  }
+
+  const existing = await Project.findOne({
+    type: "socialmedia",
+    isDeleted: false,
+    specifications: {
+      $elemMatch: { name: "META_USER_ID", token: params.metaProfile.id },
+    },
+  });
+
+  if (existing) {
+    const specMap = new Map<string, string>();
+    for (const item of existing.specifications) {
+      if (item.name && item.token) specMap.set(item.name.toUpperCase(), item.token);
+    }
+    for (const [k, v] of Object.entries(updates)) {
+      if (v) specMap.set(k, v);
+    }
+    existing.set(
+      "specifications",
+      Array.from(specMap.entries()).map(([name, token]) => ({ name, token }))
+    );
+    existing.isActive = true;
+    await existing.save();
+    return;
+  }
+
+  const label = igAccount?.username
+    ? `Instagram @${igAccount.username}`
+    : firstPage?.name
+      ? `Facebook - ${firstPage.name}`
+      : `${params.provider === "instagram" ? "Instagram" : "Facebook"} - ${params.fullname}`;
+
+  await Project.create({
+    title: label,
+    description: `Connected via ${params.provider} OAuth (${params.metaProfile.name || params.fullname})`,
+    type: "socialmedia",
+    specifications: Object.entries(updates)
+      .filter(([, token]) => Boolean(token))
+      .map(([name, token]) => ({ name, token })),
+    isActive: true,
+    createdBy: params.userObjectId,
+  });
+};
+
+export const getOAuthUrl = async (providerRaw: unknown, query: Partial<OAuthUrlQuery>) => {
+  const provider = validateOAuthProvider(providerRaw);
+  const { redirectUri, projectId } = validateOAuthUrlQuery(query);
+  const config = await resolveMetaOAuthConfig(provider, projectId, false);
+  const state = createOAuthState(provider, config.projectId);
+
+  const authUrl = new URL(`${META_DIALOG_BASE}/${config.graphVersion}/dialog/oauth`);
+  authUrl.searchParams.set("client_id", config.appId);
+  authUrl.searchParams.set("redirect_uri", redirectUri);
+  authUrl.searchParams.set("state", state);
+  authUrl.searchParams.set("response_type", "code");
+  authUrl.searchParams.set("scope", OAUTH_SCOPES[provider].join(","));
+
+  return {
+    provider,
+    url: authUrl.toString(),
+    state,
+  };
+};
+
+export const oauthLoginCallback = async (
+  providerRaw: unknown,
+  body: Partial<OAuthCallbackBody>
+) => {
+  const provider = validateOAuthProvider(providerRaw);
+  const { code, state, redirectUri, projectId } = validateOAuthCallback(body);
+  const stateData = verifyOAuthState(state, provider);
+  const config = await resolveMetaOAuthConfig(provider, projectId || stateData.projectId, true);
+
+  const tokenUrl = new URL(`${META_GRAPH_BASE}/${config.graphVersion}/oauth/access_token`);
+  tokenUrl.searchParams.set("client_id", config.appId);
+  tokenUrl.searchParams.set("client_secret", config.appSecret);
+  tokenUrl.searchParams.set("redirect_uri", redirectUri);
+  tokenUrl.searchParams.set("code", code);
+
+  const tokenRes = await fetchMetaJson<{ access_token?: string }>(tokenUrl.toString());
+  const shortToken = str(tokenRes.access_token);
+  if (!shortToken) {
+    throw AppError.badRequest("Meta OAuth did not return an access token");
+  }
+
+  let accessToken = shortToken;
+  try {
+    const longUrl = new URL(`${META_GRAPH_BASE}/${config.graphVersion}/oauth/access_token`);
+    longUrl.searchParams.set("grant_type", "fb_exchange_token");
+    longUrl.searchParams.set("client_id", config.appId);
+    longUrl.searchParams.set("client_secret", config.appSecret);
+    longUrl.searchParams.set("fb_exchange_token", shortToken);
+    const longRes = await fetchMetaJson<{ access_token?: string }>(longUrl.toString());
+    if (str(longRes.access_token)) {
+      accessToken = str(longRes.access_token);
+    }
+  } catch {
+    /* keep short-lived token if long-lived exchange is unavailable */
+  }
+
+  const profileUrl = new URL(`${META_GRAPH_BASE}/${config.graphVersion}/me`);
+  profileUrl.searchParams.set("fields", "id,name,email,picture.type(large){url}");
+  profileUrl.searchParams.set("access_token", accessToken);
+  const profile = await fetchMetaJson<MetaUserProfile>(profileUrl.toString());
+  if (!str(profile.id)) {
+    throw AppError.badRequest("Unable to read Meta user profile");
+  }
+
+  let pages: MetaPageAccount[] = [];
+  try {
+    const accountsUrl = new URL(`${META_GRAPH_BASE}/${config.graphVersion}/me/accounts`);
+    accountsUrl.searchParams.set(
+      "fields",
+      "id,name,access_token,instagram_business_account{id,username,name}"
+    );
+    accountsUrl.searchParams.set("access_token", accessToken);
+    const accountsRes = await fetchMetaJson<{ data?: MetaPageAccount[] }>(accountsUrl.toString());
+    pages = Array.isArray(accountsRes.data) ? accountsRes.data : [];
+  } catch (err) {
+    logger.warn(`[auth-service] Meta /me/accounts fetch skipped: ${(err as Error).message}`);
+  }
+
+  const email = str(profile.email).toLowerCase() || undefined;
+  const pictureUrl = str(profile.picture?.data?.url);
+  const fullname = str(profile.name) || (email ? email.split("@")[0] : `${provider} User`);
+
+  const findOr: Array<Record<string, unknown>> = [
+    { social: { $elemMatch: { metaId: profile.id } } },
+  ];
+  if (email) {
+    findOr.unshift({ email });
+  }
+
+  let user = await User.findOne({ isDeleted: false, $or: findOr });
+  const socialEntry = {
+    provider,
+    metaId: profile.id,
+    name: fullname,
+    ...(email ? { email } : {}),
+    accessToken,
+    pages: pages.map((p) => ({
+      id: p.id,
+      name: p.name,
+      ...(p.instagram_business_account?.id
+        ? {
+            instagramBusinessAccountId: p.instagram_business_account.id,
+            instagramUsername: p.instagram_business_account.username,
+          }
+        : {}),
+    })),
+    connectedAt: new Date().toISOString(),
+  };
+
+  if (user) {
+    if (!user.isActive) {
+      throw AppError.forbidden("Inactive user");
+    }
+    user.isOtpVerified = true;
+    user.lastLogin = new Date();
+    user.loginAttempts = 0;
+    if (!user.image && pictureUrl) user.image = pictureUrl;
+    if (!user.email && email) user.email = email;
+
+    const existingSocial = Array.isArray(user.social) ? [...user.social] : [];
+    const idx = existingSocial.findIndex(
+      (item) =>
+        item &&
+        typeof item === "object" &&
+        ((item as Record<string, unknown>).metaId === profile.id ||
+          (item as Record<string, unknown>).provider === provider)
+    );
+    if (idx >= 0) {
+      existingSocial[idx] = socialEntry;
+    } else {
+      existingSocial.push(socialEntry);
+    }
+    user.social = existingSocial;
+    user.markModified("social");
+    await user.save();
+  } else {
+    const roleDoc = await resolveRole({ role: roles.CUSTOMER });
+    const validRoleId = roleDoc?._id && isObjectId(roleDoc._id.toString()) ? roleDoc._id : undefined;
+    user = await User.create({
+      fullname,
+      email: email || undefined,
+      password: crypto.randomBytes(24).toString("hex"),
+      roleId: validRoleId,
+      role: roleDoc?.rolename || roles.CUSTOMER,
+      isActive: true,
+      isOtpVerified: true,
+      image: pictureUrl,
+      social: [socialEntry],
+      lastLogin: new Date(),
+    });
+  }
+
+  try {
+    await upsertSocialMediaProjectFromOAuth({
+      provider,
+      userObjectId: user._id,
+      fullname: user.fullname,
+      metaProfile: profile,
+      accessToken,
+      pages,
+      config,
+    });
+  } catch (err) {
+    logger.warn(`[auth-service] SocialMedia project sync skipped: ${(err as Error).message}`);
+  }
+
+  const session = await buildAuthSession(user, provider);
+  return {
+    ...session,
+    oauth: {
+      provider,
+      metaUserId: profile.id,
+      pagesCount: pages.length,
+      instagramAccountsCount: pages.filter((p) => Boolean(p.instagram_business_account?.id)).length,
+    },
+  };
 };

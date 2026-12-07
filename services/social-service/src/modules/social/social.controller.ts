@@ -1,0 +1,159 @@
+import type { ParamsDictionary } from "express-serve-static-core";
+import { HTTP_STATUS } from "../../../../../shared/constants";
+import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
+import { str, successResponse, toBool } from "../../../../../shared/utils";
+import type {
+  ApproveSocialPostBody,
+  CreateSocialPostBody,
+  OAuthExchangeBody,
+  SocialAnalyticsQuery,
+  SocialPostListQuery,
+} from "./social.types";
+import * as service from "./social.service";
+
+interface PlatformParams extends ParamsDictionary {
+  platform: string;
+}
+
+const readOverrides = (req: {
+  header: (name: string) => string | undefined;
+  query?: object;
+}): service.CredentialOverrides => {
+  const q = (req.query ?? {}) as Record<string, unknown>;
+  return {
+    youtubeToken: req.header("x-youtube-token") || (typeof q.youtubeToken === "string" ? q.youtubeToken : undefined),
+    facebookToken: req.header("x-facebook-token") || (typeof q.facebookToken === "string" ? q.facebookToken : undefined),
+    instagramToken: req.header("x-instagram-token") || (typeof q.instagramToken === "string" ? q.instagramToken : undefined),
+    projectId: req.header("x-project-id") || (typeof q.projectId === "string" ? q.projectId : undefined),
+  };
+};
+
+export const getStatus: ApiHandler = async (req, res, next) => {
+  try {
+    const data = await service.getStatus(readOverrides(req));
+    successResponse(res, data, "Social configuration status fetched");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getOverview: ApiHandler = async (req, res, next) => {
+  try {
+    const data = await service.getOverview(readOverrides(req));
+    successResponse(res, data, "Social overview fetched");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getFeed: ApiHandler<EmptyParams, never, { platform?: string }> = async (req, res, next) => {
+  try {
+    const data = await service.getFeed(req.query.platform, readOverrides(req));
+    successResponse(res, data, "Social published feed fetched");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getAnalytics: ApiHandler<EmptyParams, never, SocialAnalyticsQuery> = async (req, res, next) => {
+  try {
+    const data = await service.getAnalytics(req.query, readOverrides(req));
+    successResponse(res, data, "Social analytics fetched");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getOAuthUrl: ApiHandler<PlatformParams> = async (req, res, next) => {
+  try {
+    const data = await service.getOAuthUrl(req.params.platform, readOverrides(req));
+    successResponse(res, data, "OAuth URL generated");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const oauthCallback: ApiHandler<PlatformParams> = async (req, res, next) => {
+  try {
+    const q = (req.query ?? {}) as Record<string, unknown>;
+    const code = str(q.code);
+    const data = await service.exchangeOAuthCode(req.params.platform, code, undefined, readOverrides(req));
+    successResponse(res, data, "OAuth token exchanged");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const oauthExchange: ApiHandler<PlatformParams, OAuthExchangeBody> = async (req, res, next) => {
+  try {
+    const data = await service.exchangeOAuthCode(
+      req.params.platform,
+      str(req.body?.code),
+      req.body?.redirectUri,
+      readOverrides(req)
+    );
+    successResponse(res, data, "OAuth code exchanged");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createPost: ApiHandler<EmptyParams, CreateSocialPostBody> = async (req, res, next) => {
+  try {
+    const creator = req.body?.createdBy || req.body?.userId || req.user?.id;
+    const data = await service.createSocialPost(req.body ?? {}, creator, readOverrides(req));
+    successResponse(res, data, "Social post created", HTTP_STATUS.CREATED);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getPosts: ApiHandler<EmptyParams, never, SocialPostListQuery> = async (req, res, next) => {
+  try {
+    const data = await service.getSocialPosts(req.query);
+    successResponse(res, data, "Social posts queue fetched");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updatePost: ApiHandler<IdParams, CreateSocialPostBody> = async (req, res, next) => {
+  try {
+    const data = await service.updateSocialPost(req.params.id, req.body ?? {});
+    successResponse(res, data, "Social post updated");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const approvePost: ApiHandler<IdParams, ApproveSocialPostBody> = async (req, res, next) => {
+  try {
+    const data = await service.approveSocialPost(
+      req.params.id,
+      req.body ?? {},
+      req.user?.id,
+      readOverrides(req)
+    );
+    successResponse(res, data, "Social post approval updated");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const publishPost: ApiHandler<IdParams> = async (req, res, next) => {
+  try {
+    const data = await service.publishSocialPost(req.params.id, readOverrides(req));
+    successResponse(res, data, "Social post published");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deletePost: ApiHandler<IdParams, never, { permanent?: string | boolean }> = async (req, res, next) => {
+  try {
+    const data = await service.deleteSocialPost(req.params.id, toBool(req.query.permanent));
+    successResponse(res, data, "Social post deleted");
+  } catch (error) {
+    next(error);
+  }
+};

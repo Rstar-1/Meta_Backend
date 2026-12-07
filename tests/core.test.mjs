@@ -18,19 +18,27 @@ const { SERVICES } = require("../dist/gateway/src/config/services.config.js");
 const { createProxy } = require("../dist/gateway/src/utils/proxy.js");
 const hostingerService = require("../dist/services/hostinger-service/src/modules/hostinger/hostinger.service.js");
 const githubService = require("../dist/services/github-service/src/modules/github/github.service.js");
+const youtubeService = require("../dist/services/social-service/src/modules/social/youtube.service.js");
+const facebookService = require("../dist/services/social-service/src/modules/social/facebook.service.js");
+const instagramService = require("../dist/services/social-service/src/modules/social/instagram.service.js");
+const socialService = require("../dist/services/social-service/src/modules/social/social.service.js");
+const authService = require("../dist/services/auth-service/src/modules/auth/auth.service.js");
+const { computeReadTime } = require("../dist/services/blog-service/src/modules/blogs/blog.service.js");
+const { SEO_SEED } = require("../dist/services/seo-service/src/modules/seo/seo.seed.js");
 
-test("shared exports expected models and excludes removed domain models", () => {
+test("shared exports expected models including Ecom_api catalog, blog, and SEO models", () => {
   assert.ok(shared.models.Role);
   assert.ok(shared.models.User);
   assert.ok(shared.models.Otp);
   assert.ok(shared.models.Lead);
   assert.ok(shared.models.Project);
+  assert.ok(shared.models.SocialPost);
+  assert.ok(shared.models.Blog);
+  assert.ok(shared.models.BlogCategory);
+  assert.ok(shared.models.Product);
+  assert.ok(shared.models.ProductCategory);
+  assert.ok(shared.models.SEO);
 
-  assert.equal(shared.models.Blog, undefined);
-  assert.equal(shared.models.BlogCategory, undefined);
-  assert.equal(shared.models.Product, undefined);
-  assert.equal(shared.models.ProductCategory, undefined);
-  assert.equal(shared.models.SEO, undefined);
   assert.equal(shared.models.CMS, undefined);
 });
 
@@ -43,6 +51,10 @@ test("gateway and microservice ports are configured correctly", () => {
   assert.equal(SERVICES.hostinger.port, 8006);
   assert.equal(SERVICES.project.port, 8007);
   assert.equal(SERVICES.github.port, 8008);
+  assert.equal(SERVICES.social.port, 8009);
+  assert.equal(SERVICES.blog.port, 8010);
+  assert.equal(SERVICES.product.port, 8011);
+  assert.equal(SERVICES.seo.port, 8012);
   assert.match(SERVICES.role.url, /:8001$/);
   assert.match(SERVICES.auth.url, /:8002$/);
   assert.match(SERVICES.user.url, /:8003$/);
@@ -50,6 +62,10 @@ test("gateway and microservice ports are configured correctly", () => {
   assert.match(SERVICES.hostinger.url, /:8006$/);
   assert.match(SERVICES.project.url, /:8007$/);
   assert.match(SERVICES.github.url, /:8008$/);
+  assert.match(SERVICES.social.url, /:8009$/);
+  assert.match(SERVICES.blog.url, /:8010$/);
+  assert.match(SERVICES.product.url, /:8011$/);
+  assert.match(SERVICES.seo.url, /:8012$/);
 });
 
 test("requestIdMiddleware generates and propagates X-Request-Id", () => {
@@ -435,4 +451,287 @@ test("hostinger-service and github-service resolve tokens from project-service i
   const hostOverview = await hostingerService.getOverview();
   assert.equal(hostOverview.source, "project-service");
   assert.equal(hostOverview.project?.id, "PRJ-001");
+});
+
+test("social-service youtube, facebook, and instagram services build OAuth URLs, fetch content, and aggregate analytics", async (t) => {
+  const creds = {
+    youtubeClientId: "yt_client_1",
+    youtubeRedirectUri: "http://localhost:5000/api/social/youtube/oauth/callback",
+    youtubeToken: "yt_tok_123",
+    metaAppId: "meta_app_1",
+    metaRedirectUri: "http://localhost:5000/api/social/facebook/oauth/callback",
+    facebookPageId: "fb_page_1",
+    facebookToken: "fb_tok_123",
+    instagramAccountId: "ig_acc_1",
+    instagramToken: "ig_tok_123",
+  };
+
+  assert.match(youtubeService.getYoutubeOAuthUrl(creds), /accounts\.google\.com\/o\/oauth2\/v2\/auth/);
+  assert.match(facebookService.getFacebookOAuthUrl(creds), /facebook\.com\/v22\.0\/dialog\/oauth/);
+  assert.match(instagramService.getInstagramOAuthUrl(creds), /instagram_content_publish/);
+
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = String(url);
+    if (u.includes("googleapis.com/youtube/v3/channels")) {
+      return new Response(
+        JSON.stringify({
+          items: [{ id: "ch_1", snippet: { title: "Demo Channel" }, statistics: { viewCount: "1200", subscriberCount: "50", videoCount: "1" }, contentDetails: { relatedPlaylists: { uploads: "uu_1" } } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("googleapis.com/youtube/v3/playlistItems")) {
+      return new Response(JSON.stringify({ items: [{ contentDetails: { videoId: "vid_1" } }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.includes("googleapis.com/youtube/v3/videos")) {
+      return new Response(
+        JSON.stringify({
+          items: [{ id: "vid_1", snippet: { title: "Launch #Shorts", description: "Short clip", publishedAt: "2026-12-07T00:00:00Z" }, statistics: { viewCount: "1200", likeCount: "40", commentCount: "5" } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("youtubeanalytics.googleapis.com")) {
+      return new Response(JSON.stringify({ rows: [["2026-12-07", 300, 12, 2, 4]] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.includes("/fb_page_1/posts")) {
+      return new Response(
+        JSON.stringify({
+          data: [{ id: "fb_p1", message: "Hello FB", likes: { summary: { total_count: 10 } }, comments: { summary: { total_count: 2 }, data: [] }, shares: { count: 3 } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("/fb_page_1/insights")) {
+      return new Response(
+        JSON.stringify({ data: [{ name: "page_impressions", values: [{ value: 500 }] }, { name: "page_impressions_unique", values: [{ value: 420 }] }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("/ig_acc_1/media")) {
+      return new Response(
+        JSON.stringify({ data: [{ id: "ig_m1", caption: "New Reel", media_type: "REELS", like_count: 25, comments_count: 4 }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("/ig_acc_1/insights")) {
+      return new Response(
+        JSON.stringify({ data: [{ name: "reach", values: [{ value: 800 }] }, { name: "impressions", values: [{ value: 950 }] }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response(JSON.stringify({ id: "ok" }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+
+  const yt = await youtubeService.fetchAnalytics(creds);
+  assert.equal(yt.analyticsApiSupported, true);
+  assert.equal(yt.metrics.views, 1200);
+  assert.equal(yt.metrics.shares, 4);
+
+  const fb = await facebookService.fetchInsights(creds);
+  assert.equal(fb.metrics.impressions, 500);
+  assert.equal(fb.metrics.reach, 420);
+  assert.equal(fb.metrics.shares, 3);
+
+  const ig = await instagramService.fetchInsights(creds);
+  assert.equal(ig.metrics.reach, 800);
+  assert.equal(ig.metrics.impressions, 950);
+  assert.equal(ig.metrics.likes, 25);
+});
+
+test("social-service resolves YouTube and Meta credentials from project-service instead of dev.env", async (t) => {
+  process.env.YOUTUBE_ACCESS_TOKEN = "env_yt_ignored";
+  process.env.FACEBOOK_PAGE_ACCESS_TOKEN = "env_fb_ignored";
+  process.env.INSTAGRAM_ACCESS_TOKEN = "env_ig_ignored";
+
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/api/projects/internal/credentials/socialmedia")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            projectId: "PRJ-003",
+            projectTitle: "Brand Social Channels",
+            type: "socialmedia",
+            specs: {
+              YOUTUBE_ACCESS_TOKEN: "proj_yt_tok",
+              YOUTUBE_CHANNEL_ID: "UC_123",
+              FACEBOOK_PAGE_ID: "FB_123",
+              FACEBOOK_PAGE_ACCESS_TOKEN: "proj_fb_tok",
+              INSTAGRAM_BUSINESS_ACCOUNT_ID: "IG_123",
+              INSTAGRAM_ACCESS_TOKEN: "proj_ig_tok",
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+  });
+
+  const status = await socialService.getStatus();
+  assert.equal(status.configured, true);
+  assert.equal(status.project?.id, "PRJ-003");
+  assert.deepEqual(status.platforms, { youtube: true, facebook: true, instagram: true });
+});
+
+test("auth-service generates signed Facebook/Instagram OAuth URLs and verifies state", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).includes("/api/projects/internal/credentials/socialmedia")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            projectId: "PRJ-META-1",
+            type: "socialmedia",
+            specs: {
+              META_APP_ID: "meta_app_12345",
+              META_APP_SECRET: "meta_secret_67890",
+              META_GRAPH_VERSION: "v22.0",
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+  });
+
+  const fbAuth = await authService.getOAuthUrl("facebook", {
+    redirectUri: "http://localhost:5173/login",
+  });
+  assert.equal(fbAuth.provider, "facebook");
+  assert.match(fbAuth.url, /^https:\/\/www\.facebook\.com\/v22\.0\/dialog\/oauth\?/);
+  assert.match(fbAuth.url, /client_id=meta_app_12345/);
+  assert.deepEqual(authService.verifyOAuthState(fbAuth.state, "facebook"), {
+    projectId: "PRJ-META-1",
+  });
+  assert.throws(
+    () => authService.verifyOAuthState(fbAuth.state, "instagram"),
+    /provider mismatch/i
+  );
+
+  const igAuth = await authService.getOAuthUrl("instagram", {
+    redirectUri: "http://localhost:5173/login",
+  });
+  assert.equal(igAuth.provider, "instagram");
+  assert.match(igAuth.url, /instagram_basic/);
+});
+
+test("auth-service oauthLoginCallback exchanges code, fetches Meta profile & pages, and issues JWT", async (t) => {
+  const { User, Role } = shared.models;
+
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = String(url);
+    if (u.includes("/api/projects/internal/credentials/socialmedia")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            projectId: "PRJ-META-1",
+            type: "socialmedia",
+            specs: {
+              META_APP_ID: "meta_app_12345",
+              META_APP_SECRET: "meta_secret_67890",
+              META_GRAPH_VERSION: "v22.0",
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("/oauth/access_token")) {
+      return new Response(JSON.stringify({ access_token: "meta_tok_long_abc" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.includes("/me/accounts")) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "page_99",
+              name: "Acme Brand Page",
+              access_token: "page_tok_99",
+              instagram_business_account: {
+                id: "ig_biz_88",
+                username: "acmebrand",
+                name: "Acme IG",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (u.includes("/me?")) {
+      return new Response(
+        JSON.stringify({
+          id: "meta_user_77",
+          name: "Raj Shetye",
+          email: "raj@example.com",
+          picture: { data: { url: "https://cdn.example.com/avatar.jpg" } },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+  });
+
+  const fakeUserDoc = {
+    _id: { toString: () => "67f1a2b3c4d5e6f7a8b9c0d1" },
+    id: "USER-007",
+    fullname: "Raj Shetye",
+    email: "raj@example.com",
+    role: "admin",
+    roleId: "67f1a2b3c4d5e6f7a8b9c0d2",
+    isActive: true,
+    isOtpVerified: false,
+    image: "",
+    social: [],
+    loginAttempts: 1,
+    lastLogin: null,
+    markModified: () => {},
+    toJSON: () => ({ ...fakeUserDoc }),
+    save: async () => fakeUserDoc,
+  };
+
+  t.mock.method(User, "findOne", async () => fakeUserDoc);
+  t.mock.method(Role, "findOne", async () => ({
+    _id: { toString: () => "67f1a2b3c4d5e6f7a8b9c0d2" },
+    rolename: "admin",
+    name: "admin",
+    permissions: ["SOCIAL_VIEW"],
+    pages: ["/social"],
+  }));
+
+  const state = authService.createOAuthState("facebook", "PRJ-META-1");
+  const result = await authService.oauthLoginCallback("facebook", {
+    code: "oauth_code_xyz",
+    state,
+    redirectUri: "http://localhost:5173/login",
+  });
+
+  assert.ok(result.token);
+  assert.equal(result.user.email, "raj@example.com");
+  assert.equal(fakeUserDoc.isOtpVerified, true);
+  assert.equal(fakeUserDoc.social.length, 1);
+  assert.equal(fakeUserDoc.social[0].metaId, "meta_user_77");
+  assert.equal(result.oauth.pagesCount, 1);
+  assert.equal(result.oauth.instagramAccountsCount, 1);
+});
+
+test("blog-service computes readTime and seo-service ships initial 12 page seeds", () => {
+  assert.equal(computeReadTime("Short post body"), "1 min read");
+  const longText = Array.from({ length: 450 }, () => "word").join(" ");
+  assert.equal(computeReadTime(longText), "3 min read");
+  assert.equal(SEO_SEED.length, 12);
+  assert.equal(SEO_SEED[0].id, "SEO-001");
 });

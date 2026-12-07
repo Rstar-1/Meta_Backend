@@ -45,5 +45,19 @@ export interface OtpTarget {
   email?: string | null;
 }
 
+export type OAuthProvider = "facebook" | "instagram";
+
+export interface OAuthUrlQuery {
+  redirectUri?: string;
+  projectId?: string;
+}
+
+export interface OAuthCallbackBody {
+  code?: string;
+  state?: string;
+  redirectUri?: string;
+  projectId?: string;
+}
+
 export type RegisterFileField = "image" | "gstCertificate" | "panCard" | "shopPhoto";
 export type RegisterFiles = Partial<Record<RegisterFileField, Express.Multer.File[]>>;

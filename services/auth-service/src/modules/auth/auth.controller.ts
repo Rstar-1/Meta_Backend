@@ -4,6 +4,8 @@ import { successResponse } from "../../../../../shared/utils";
 import type {
   ContactBody,
   LoginBody,
+  OAuthCallbackBody,
+  OAuthUrlQuery,
   RegisterBody,
   RegisterFiles,
   ResetPasswordBody,
@@ -12,6 +14,9 @@ import type {
 import * as service from "./auth.service";
 import {
   validateLogin,
+  validateOAuthCallback,
+  validateOAuthProvider,
+  validateOAuthUrlQuery,
   validateRegister,
   validateResetPassword,
   validateVerifyOtp,
@@ -101,6 +106,32 @@ export const resetPassword: ApiHandler<EmptyParams, ResetPasswordBody> = async (
 export const test: ApiHandler = async (_req, res, next) => {
   try {
     successResponse(res, "data", "Test successful");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getOAuthUrl: ApiHandler<EmptyParams, unknown> = async (req, res, next) => {
+  try {
+    const provider = validateOAuthProvider(req.params.provider);
+    const query = validateOAuthUrlQuery(req.query as Partial<OAuthUrlQuery>);
+    const data = await service.getOAuthUrl(provider, query);
+    successResponse(res, data, "OAuth URL generated");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const oauthCallback: ApiHandler<EmptyParams, OAuthCallbackBody> = async (req, res, next) => {
+  try {
+    const provider = validateOAuthProvider(req.params.provider);
+    const payload =
+      req.method === "GET"
+        ? (req.query as Partial<OAuthCallbackBody>)
+        : (req.body ?? {});
+    const body = validateOAuthCallback(payload);
+    const data = await service.oauthLoginCallback(provider, body);
+    successResponse(res, data, "OAuth login successful");
   } catch (error) {
     next(error);
   }

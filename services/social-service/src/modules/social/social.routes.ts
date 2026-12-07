@@ -1,0 +1,41 @@
+import { Router } from "express";
+import { PERMISSIONS } from "../../../../../shared/constants";
+import { authMiddleware, checkPermission, handleFormData } from "../../../../../shared/middlewares";
+import {
+  approvePost,
+  createPost,
+  deletePost,
+  getAnalytics,
+  getFeed,
+  getOAuthUrl,
+  getOverview,
+  getPosts,
+  getStatus,
+  oauthCallback,
+  oauthExchange,
+  publishPost,
+  updatePost,
+} from "./social.controller";
+
+const router = Router();
+
+router.get("/:platform/oauth/callback", oauthCallback);
+
+router.use(authMiddleware);
+
+router.get("/status", getStatus);
+router.get("/overview", checkPermission(PERMISSIONS.SOCIAL_VIEW), getOverview);
+router.get("/feed", checkPermission(PERMISSIONS.SOCIAL_VIEW), getFeed);
+router.get("/analytics", checkPermission(PERMISSIONS.SOCIAL_VIEW), getAnalytics);
+router.get("/:platform/oauth/url", getOAuthUrl);
+router.post("/:platform/oauth/exchange", oauthExchange);
+
+router.get("/posts", checkPermission(PERMISSIONS.SOCIAL_VIEW), getPosts);
+router.post("/posts", checkPermission(PERMISSIONS.SOCIAL_CREATE), handleFormData, createPost);
+router.put("/posts/:id", checkPermission(PERMISSIONS.SOCIAL_CREATE), handleFormData, updatePost);
+router.patch("/posts/:id", checkPermission(PERMISSIONS.SOCIAL_CREATE), handleFormData, updatePost);
+router.post("/posts/:id/approve", checkPermission(PERMISSIONS.SOCIAL_APPROVE), approvePost);
+router.post("/posts/:id/publish", checkPermission(PERMISSIONS.SOCIAL_PUBLISH), publishPost);
+router.delete("/posts/:id", checkPermission(PERMISSIONS.SOCIAL_DELETE), deletePost);
+
+export default router;

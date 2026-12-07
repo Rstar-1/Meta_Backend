@@ -5,3 +5,7 @@ export * from "./leads.proxy";
 export * from "./hostinger.proxy";
 export * from "./project.proxy";
 export * from "./github.proxy";
+export * from "./social.proxy";
+export * from "./blog.proxy";
+export * from "./product.proxy";
+export * from "./seo.proxy";

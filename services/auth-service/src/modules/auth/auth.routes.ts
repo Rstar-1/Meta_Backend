@@ -2,8 +2,10 @@ import { Router } from "express";
 import { authMiddleware, optionalAuth, upload } from "../../../../../shared/middlewares";
 import {
   forgotPassword,
+  getOAuthUrl,
   login,
   logout,
+  oauthCallback,
   register,
   resetPassword,
   test,
@@ -33,6 +35,9 @@ router.post("/verify-forgot-otp", verifyForgotPasswordOtp);
 router.post("/verify-forgot-password-otp", verifyForgotPasswordOtp);
 router.post("/reset-password", optionalAuth, resetPassword);
 
+router.get("/oauth/:provider/url", getOAuthUrl);
+router.post("/oauth/:provider/callback", oauthCallback);
+router.get("/oauth/:provider/callback", oauthCallback);
 router.get("/test", test);
 
 export default router;
