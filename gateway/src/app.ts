@@ -3,7 +3,7 @@ import express from "express";
 import { corsOptions } from "../../shared/config/cors";
 import { securityMiddleware } from "../../shared/config/security";
 import { errorMiddleware, notFoundMiddleware, rateLimiter } from "../../shared/middlewares";
-import { UPLOADS_DIR, ensureDirs } from "../../shared/utils/ensureDirs";
+import { ensureDirs } from "../../shared/utils/ensureDirs";
 import { accessLoggerMiddleware, loggerMiddleware } from "./middlewares/logger.middleware";
 import { requestId } from "./middlewares/requestId.middleware";
 import routes from "./routes";
@@ -21,9 +21,6 @@ app.use(cors(corsOptions));
 app.use(loggerMiddleware);
 app.use(accessLoggerMiddleware);
 app.use(rateLimiter);
-
-/* Static Uploads */
-app.use("/uploads", express.static(UPLOADS_DIR));
 
 /* Health & Proxy Routes */
 app.use("/", routes);

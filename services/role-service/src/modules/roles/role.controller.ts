@@ -1,6 +1,6 @@
 import { HTTP_STATUS } from "../../../../../shared/constants";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
-import { successResponse } from "../../../../../shared/utils";
+import { logger, successResponse } from "../../../../../shared/utils";
 import type { RoleBody, RoleListQuery } from "./role.types";
 import * as service from "./role.service";
 import { validateCreateRole, validateUpdateRole } from "./role.validation";
@@ -54,9 +54,19 @@ export const deleteRole: ApiHandler<IdParams> = async (req, res, next) => {
 
 export const bulkDeleteRoles: ApiHandler<EmptyParams, unknown> = async (req, res, next) => {
   try {
-    const data = await service.bulkDeleteRoles(req.body);
+    const payload =
+      Array.isArray(req.body) || typeof req.body === "string"
+        ? req.body
+        : {
+            ...(req.query ?? {}),
+            ...(req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {}),
+          };
+    const data = await service.bulkDeleteRoles(payload);
     successResponse(res, data, "Roles deleted successfully");
   } catch (error) {
+    logger.warn(
+      `BULK_DELETE_ROLES_FAILED: body=${JSON.stringify(req.body)} query=${JSON.stringify(req.query)} contentType=${req.headers["content-type"] ?? "none"}`
+    );
     next(error);
   }
 };

@@ -1,7 +1,5 @@
 import fs from "fs";
-import path from "path";
 import { ENV } from "../../config/env";
-import { UPLOADS_DIR, ensureDirs } from "../../utils/ensureDirs";
 import { logger } from "../../utils/logger";
 
 export interface GitHubUploadResult {
@@ -22,7 +20,7 @@ export const uploadFileToGitHub = async (
   const folder = (ENV.GITHUB_FOLDER?.trim() || "ashmita").replace(/^\/+|\/+$/g, "");
 
   if (!token) {
-    logger.warn("⚠️ GITHUB_TOKEN is not configured in env/dev.env. Image saved locally.");
+    logger.warn("⚠️ GITHUB_TOKEN is not configured in env/dev.env. Cannot upload file to GitHub.");
     return null;
   }
 
@@ -103,8 +101,7 @@ export const uploadBase64ToGitHub = async (
   if (
     trimmed.startsWith("http://") ||
     trimmed.startsWith("https://") ||
-    trimmed.startsWith("//") ||
-    trimmed.startsWith("/uploads/")
+    trimmed.startsWith("//")
   ) {
     return trimmed;
   }
@@ -133,16 +130,8 @@ export const uploadBase64ToGitHub = async (
   const filename = `${Date.now()}-${cleanPrefix}.${ext}`;
 
   if (!token) {
-    try {
-      ensureDirs();
-      fs.writeFileSync(path.join(UPLOADS_DIR, filename), Buffer.from(base64Data, "base64"));
-      logger.warn(`⚠️ GITHUB_TOKEN not set. Saved base64 image locally: /uploads/${filename}`);
-      return `/uploads/${filename}`;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.error(`Failed to save local fallback: ${msg}`);
-      return trimmed;
-    }
+    logger.warn("⚠️ GITHUB_TOKEN is not configured in env/dev.env. Cannot upload base64 image to GitHub.");
+    return "";
   }
 
   try {
@@ -168,9 +157,7 @@ export const uploadBase64ToGitHub = async (
     if (!putRes.ok) {
       const errText = await putRes.text();
       logger.error(`GitHub API upload failed (${putRes.status}): ${errText}`);
-      ensureDirs();
-      fs.writeFileSync(path.join(UPLOADS_DIR, filename), Buffer.from(base64Data, "base64"));
-      return `/uploads/${filename}`;
+      return "";
     }
 
     const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/refs/heads/${branch}/${targetPath}`;
@@ -179,6 +166,6 @@ export const uploadBase64ToGitHub = async (
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     logger.error(`GitHub upload exception: ${message}`);
-    return trimmed;
+    return "";
   }
 };

@@ -19,7 +19,7 @@ RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/scripts ./scripts
-RUN mkdir -p logs uploads
+RUN mkdir -p logs
 
-EXPOSE 5000 8001 8002 8003 8004 8005
+EXPOSE 5000 8001 8002 8003 8004 8005 8006
 CMD ["node", "dist/gateway/server.js"]

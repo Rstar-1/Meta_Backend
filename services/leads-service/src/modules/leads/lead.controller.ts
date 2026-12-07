@@ -66,7 +66,14 @@ export const deleteLead: ApiHandler<IdParams, never, DeleteQuery> = async (req, 
 
 export const bulkDeleteLeads: ApiHandler<EmptyParams, unknown> = async (req, res, next) => {
   try {
-    const data = await service.bulkDeleteLeads(req.body);
+    const payload =
+      Array.isArray(req.body) || typeof req.body === "string"
+        ? req.body
+        : {
+            ...(req.query ?? {}),
+            ...(req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {}),
+          };
+    const data = await service.bulkDeleteLeads(payload);
     successResponse(res, data, "Leads deleted successfully");
   } catch (error) {
     next(error);

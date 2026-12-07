@@ -12,10 +12,16 @@ const {
   validateVerifyOtp,
   validateResetPassword,
 } = require("../dist/services/auth-service/src/modules/auth/auth.validation.js");
-const { validateUpdateUser } = require("../dist/services/user-service/src/modules/users/user.validation.js");
+const { validateCreateUser, validateUpdateUser } = require("../dist/services/user-service/src/modules/users/user.validation.js");
 const { validateCreateRole, validateUpdateRole } = require("../dist/services/role-service/src/modules/roles/role.validation.js");
 const { validateCreateLead, validateUpdateLead } = require("../dist/services/leads-service/src/modules/leads/lead.validation.js");
 const { validateLogQuery } = require("../dist/services/logs-service/src/modules/logs/logs.validation.js");
+const {
+  validateDomainParam,
+  validateVpsIdParam,
+  validateVpsAction,
+  validateDnsUpdateBody,
+} = require("../dist/services/hostinger-service/src/modules/hostinger/hostinger.validation.js");
 
 test("auth.validation accepts valid aliases and rejects missing fields", () => {
   assert.doesNotThrow(() =>
@@ -34,7 +40,15 @@ test("auth.validation accepts valid aliases and rejects missing fields", () => {
   assert.throws(() => validateResetPassword({ password: "12" }), /at least 4/i);
 });
 
-test("user.validation checks email and password constraints", () => {
+test("user.validation checks create and update constraints", () => {
+  assert.doesNotThrow(() =>
+    validateCreateUser({ fullName: "Alice", email: "alice@example.com", password: "secret" })
+  );
+  assert.throws(() => validateCreateUser({ email: "alice@example.com", password: "secret" }), /Full name/i);
+  assert.throws(() => validateCreateUser({ fullname: "Alice", password: "secret" }), /Email or mobile/i);
+  assert.throws(() => validateCreateUser({ fullname: "Alice", email: "bad", password: "secret" }), /Invalid email/i);
+  assert.throws(() => validateCreateUser({ fullname: "Alice", email: "alice@example.com", password: "12" }), /at least 4/i);
+
   assert.doesNotThrow(() => validateUpdateUser({ email: "alice@example.com", password: "abcd" }));
   assert.throws(() => validateUpdateUser({ email: "not-an-email" }), /Invalid email/i);
   assert.throws(() => validateUpdateUser({ password: "12" }), /at least 4/i);
@@ -73,4 +87,18 @@ test("logs.validation validates type, lines, level, and order", () => {
   assert.throws(() => validateLogQuery({ lines: "5000" }), /between 1 and 1000/i);
   assert.throws(() => validateLogQuery({ level: "DEBUG" }), /level must be one of/i);
   assert.throws(() => validateLogQuery({ order: "random" }), /asc.*desc/i);
+});
+
+test("hostinger.validation validates domains, vps IDs, power actions, and DNS payloads", () => {
+  assert.equal(validateDomainParam("Example.COM"), "example.com");
+  assert.throws(() => validateDomainParam("invalid_domain"), /Valid domain name/i);
+
+  assert.equal(validateVpsIdParam("1268054"), "1268054");
+  assert.throws(() => validateVpsIdParam("abc"), /numeric virtual machine ID/i);
+
+  assert.equal(validateVpsAction("RESTART"), "restart");
+  assert.throws(() => validateVpsAction("destroy"), /Action must be one of/i);
+
+  assert.doesNotThrow(() => validateDnsUpdateBody({ zone: [] }));
+  assert.throws(() => validateDnsUpdateBody({}), /zone array/i);
 });

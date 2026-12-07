@@ -15,10 +15,12 @@ const shared = require("../dist/shared/index.js");
 const { requestIdMiddleware } = require("../dist/shared/middlewares/requestId.middleware.js");
 const { DOMAIN_EVENTS, eventBus } = require("../dist/shared/events/eventBus.js");
 const { cache } = require("../dist/shared/utils/cache.js");
+const { readBulkIds } = require("../dist/shared/utils/helpers.js");
 const { GATEWAY_ENV } = require("../dist/gateway/src/config/env.js");
 const { SERVICES } = require("../dist/gateway/src/config/services.config.js");
 const { createProxy } = require("../dist/gateway/src/utils/proxy.js");
 const { getLogs, getLogFiles } = require("../dist/services/logs-service/src/modules/logs/logs.service.js");
+const hostingerService = require("../dist/services/hostinger-service/src/modules/hostinger/hostinger.service.js");
 
 test("shared exports expected models and excludes removed domain models", () => {
   assert.ok(shared.models.Role);
@@ -41,11 +43,13 @@ test("gateway and microservice ports are configured correctly", () => {
   assert.equal(SERVICES.user.port, 8003);
   assert.equal(SERVICES.leads.port, 8004);
   assert.equal(SERVICES.logs.port, 8005);
+  assert.equal(SERVICES.hostinger.port, 8006);
   assert.match(SERVICES.role.url, /:8001$/);
   assert.match(SERVICES.auth.url, /:8002$/);
   assert.match(SERVICES.user.url, /:8003$/);
   assert.match(SERVICES.leads.url, /:8004$/);
   assert.match(SERVICES.logs.url, /:8005$/);
+  assert.match(SERVICES.hostinger.url, /:8006$/);
 });
 
 test("requestIdMiddleware generates and propagates X-Request-Id", () => {
@@ -180,4 +184,106 @@ test("logs.service reads, parses, filters, and lists app, error, and access logs
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("readBulkIds parses arrays, alternative keys, JSON strings, CSV, and object items", () => {
+  assert.deepEqual(readBulkIds({ ids: ["ROLE-005", "ROLE-006"] }, "roleIds"), ["ROLE-005", "ROLE-006"]);
+  assert.deepEqual(readBulkIds({ roleIds: ["ROLE-005", "ROLE-006"] }, "roleIds"), ["ROLE-005", "ROLE-006"]);
+  assert.deepEqual(readBulkIds({ selectedIds: '["ROLE-005","ROLE-006"]' }, "roleIds"), ["ROLE-005", "ROLE-006"]);
+  assert.deepEqual(readBulkIds({ role_ids: "ROLE-005, ROLE-006" }, "roleIds"), ["ROLE-005", "ROLE-006"]);
+  assert.deepEqual(readBulkIds([{ id: "ROLE-005" }, { _id: "65f1a2b3c4d5e6f7a8b9c0d1" }], "roleIds"), [
+    "ROLE-005",
+    "65f1a2b3c4d5e6f7a8b9c0d1",
+  ]);
+  assert.deepEqual(readBulkIds({ data: { ids: ["ROLE-005"] } }, "roleIds"), ["ROLE-005"]);
+  assert.deepEqual(readBulkIds({ customTargetIds: ["ROLE-005", "ROLE-006"], permanent: true }, "roleIds"), [
+    "ROLE-005",
+    "ROLE-006",
+  ]);
+  assert.deepEqual(readBulkIds('{"ids":["ROLE-005"]}', "roleIds"), ["ROLE-005"]);
+  assert.throws(() => readBulkIds({}, "roleIds"), /No IDs provided for bulk delete/i);
+});
+
+test("hostinger.service aggregates overview and passes Bearer token to Hostinger API", async (t) => {
+  const seenAuth = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    seenAuth.push(init?.headers?.Authorization);
+    const u = String(url);
+    let body = [];
+    if (u.includes("/api/hosting/v1/websites")) {
+      body = { data: [{ domain: "example.com", website_type: "nodejs", is_enabled: true }] };
+    } else if (u.includes("/api/domains/v1/portfolio")) {
+      body = [{ domain: "example.com", status: "active", expires_at: "2027-01-01T00:00:00Z" }];
+    } else if (u.includes("/api/billing/v1/subscriptions")) {
+      body = [{ id: "SUB-1", name: "KVM 1", status: "active", total_price: 1799, currency_code: "USD" }];
+    } else if (u.includes("/api/vps/v1/virtual-machines")) {
+      body = [{ id: 123, name: "vps-1", state: "running", cpu: 2, ram: 4096, disk: 51200 }];
+    }
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+
+  const overview = await hostingerService.getOverview("tok_test_123");
+  assert.equal(overview.configured, true);
+  assert.equal(overview.summary.websitesCount, 1);
+  assert.equal(overview.summary.domainsCount, 1);
+  assert.equal(overview.summary.activeSubscriptionsCount, 1);
+  assert.equal(overview.summary.runningVpsCount, 1);
+  assert.ok(seenAuth.every((a) => a === "Bearer tok_test_123"));
+});
+
+test("hostinger.service getWebsiteAnalytics returns real-time SSL, CDN, cache, and file telemetry", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = String(url);
+    let body = {};
+    if (u.includes("/api/hosting/v1/websites")) {
+      body = {
+        data: [
+          {
+            domain: "ashmitavinyls.com",
+            username: "u705171289",
+            order_id: 1009864972,
+            is_enabled: true,
+            vhost_type: "addon",
+          },
+        ],
+      };
+    } else if (u.includes("/ssl/status")) {
+      body = { status: "active", provider: "hssl", is_https_redirect_enabled: true };
+    } else if (u.includes("/cdn/status")) {
+      body = { is_enabled: true };
+    } else if (u.includes("/cache/status")) {
+      body = { is_enabled: false };
+    } else if (u.includes("/subdomains")) {
+      body = [];
+    } else if (u.includes("/files")) {
+      body = {
+        items: [
+          { name: "robots.txt", path: "robots.txt", type: "file", size_bytes: 486 },
+          { name: "llms-full.txt", path: "llms-full.txt", type: "file", size_bytes: 4839 },
+        ],
+      };
+    } else if (u.includes("/api/hosting/v1/orders")) {
+      body = { data: [{ id: 1009864972, plan: { name: "hostinger_premium_v3" }, status: "active" }] };
+    } else if (u.includes("/resource-usage-metrics")) {
+      body = { limits: { memory_bytes: 3221225472, cpu_percent: 200, processes: 80 }, metrics: [] };
+    }
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+
+  const telemetry = await hostingerService.getWebsiteAnalytics("ashmitavinyls.com", "tok_test_123");
+  assert.equal(telemetry.domain, "ashmitavinyls.com");
+  assert.equal(telemetry.isLive, true);
+  assert.equal(telemetry.analyticsSupported, false);
+  assert.equal(telemetry.ssl.status, "active");
+  assert.equal(telemetry.cdn.is_enabled, true);
+  assert.equal(telemetry.filesSummary.filesCount, 2);
+  assert.equal(telemetry.filesSummary.hasRobotsTxt, true);
+  assert.equal(telemetry.filesSummary.hasLlmsTxt, true);
+  assert.equal(telemetry.order.plan.name, "hostinger_premium_v3");
 });

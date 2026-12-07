@@ -6,6 +6,7 @@ export const DOMAIN_EVENTS = {
   AUTH_OTP_VERIFIED: "auth.otp_verified",
   AUTH_LOGGED_IN: "auth.logged_in",
   AUTH_PASSWORD_RESET: "auth.password_reset",
+  USER_CREATED: "user.created",
   USER_UPDATED: "user.updated",
   USER_DELETED: "user.deleted",
   ROLE_CREATED: "role.created",

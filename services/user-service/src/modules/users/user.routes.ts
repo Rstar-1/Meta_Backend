@@ -1,8 +1,9 @@
 import { Router } from "express";
 import { PERMISSIONS } from "../../../../../shared/constants";
-import { authMiddleware, checkPermission, upload } from "../../../../../shared/middlewares";
+import { authMiddleware, checkPermission, handleFormData, upload } from "../../../../../shared/middlewares";
 import {
   bulkDeleteUsers,
+  createUser,
   deleteUser,
   getProfile,
   getUserById,
@@ -29,10 +30,22 @@ router.post(
 );
 
 router.get("/", checkPermission(PERMISSIONS.USER_VIEW), getUsers);
-router.post("/bulk-delete", checkPermission(PERMISSIONS.USER_DELETE), bulkDeleteUsers);
-router.delete("/bulk-delete", checkPermission(PERMISSIONS.USER_DELETE), bulkDeleteUsers);
+router.post(
+  "/",
+  checkPermission(PERMISSIONS.USER_CREATE),
+  upload.fields([
+    { name: "image", maxCount: 1 },
+    { name: "gstCertificate", maxCount: 1 },
+    { name: "panCard", maxCount: 1 },
+    { name: "shopPhoto", maxCount: 1 },
+  ]),
+  createUser
+);
+router.post("/bulk-delete", checkPermission(PERMISSIONS.USER_DELETE), handleFormData, bulkDeleteUsers);
+router.delete("/bulk-delete", checkPermission(PERMISSIONS.USER_DELETE), handleFormData, bulkDeleteUsers);
 router.get("/:id", checkPermission(PERMISSIONS.USER_VIEW), getUserById);
 router.put("/:id", checkPermission(PERMISSIONS.USER_UPDATE), updateUser);
+router.patch("/:id", checkPermission(PERMISSIONS.USER_UPDATE), updateUser);
 router.delete("/:id", checkPermission(PERMISSIONS.USER_DELETE), deleteUser);
 
 export default router;

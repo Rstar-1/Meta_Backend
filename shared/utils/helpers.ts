@@ -212,13 +212,120 @@ export interface BulkDeleteBody {
   [key: string]: unknown;
 }
 
+const extractIdValue = (item: unknown): string => {
+  if (item && typeof item === "object") {
+    const obj = item as Record<string, unknown>;
+    return str(
+      obj._id ?? obj.id ?? obj.roleId ?? obj.userId ?? obj.leadId ?? obj.value ?? obj.key ?? obj.rolename ?? obj.name
+    );
+  }
+  return str(item);
+};
+
+const IGNORED_BULK_KEYS = new Set([
+  "permanent",
+  "force",
+  "isPermanent",
+  "isDeleted",
+  "isActive",
+  "confirm",
+  "type",
+  "action",
+  "mode",
+]);
+
 export const readBulkIds = (body: unknown, altKey = "ids"): string[] => {
-  const source = Array.isArray(body)
-    ? body
-    : body && typeof body === "object"
-    ? ((body as BulkDeleteBody).ids ?? (body as BulkDeleteBody)[altKey])
-    : undefined;
-  const ids = Array.isArray(source) ? source.map(String).filter(Boolean) : [];
+  let payload: unknown = body;
+  if (typeof payload === "string" && payload.trim()) {
+    try {
+      payload = JSON.parse(payload);
+    } catch {
+      /* treat as raw id or comma-separated list */
+    }
+  }
+
+  let source: unknown;
+  if (Array.isArray(payload)) {
+    source = payload;
+  } else if (typeof payload === "string") {
+    source = payload;
+  } else if (payload && typeof payload === "object") {
+    const obj = payload as Record<string, unknown>;
+    const nested =
+      obj.data && typeof obj.data === "object" && !Array.isArray(obj.data)
+        ? (obj.data as Record<string, unknown>)
+        : undefined;
+
+    const candidateKeys = [
+      "ids",
+      "ids[]",
+      altKey,
+      `${altKey}[]`,
+      "roleIds",
+      "role_ids",
+      "userIds",
+      "user_ids",
+      "leadIds",
+      "lead_ids",
+      "selectedIds",
+      "selectedRoleIds",
+      "selected",
+      "deleteIds",
+      "bulkIds",
+      "targetIds",
+      "items",
+      "roles",
+      "users",
+      "leads",
+      "keys",
+      "rows",
+      "id",
+    ];
+
+    for (const key of candidateKeys) {
+      if (obj[key] !== undefined && obj[key] !== null) {
+        source = obj[key];
+        break;
+      }
+      if (nested && nested[key] !== undefined && nested[key] !== null) {
+        source = nested[key];
+        break;
+      }
+    }
+    if (source === undefined && Array.isArray(obj.data)) {
+      source = obj.data;
+    }
+    if (source === undefined) {
+      for (const [k, v] of Object.entries(obj)) {
+        if (IGNORED_BULK_KEYS.has(k) || v === undefined || v === null) continue;
+        if (Array.isArray(v) || (typeof v === "string" && v.trim())) {
+          source = v;
+          break;
+        }
+      }
+    }
+    if (source === undefined && nested) {
+      for (const [k, v] of Object.entries(nested)) {
+        if (IGNORED_BULK_KEYS.has(k) || v === undefined || v === null) continue;
+        if (Array.isArray(v) || (typeof v === "string" && v.trim())) {
+          source = v;
+          break;
+        }
+      }
+    }
+  }
+
+  const rawList: unknown[] = Array.isArray(source)
+    ? source
+    : typeof source === "string"
+    ? parseList<unknown>(source)
+    : source !== undefined && source !== null
+    ? [source]
+    : [];
+
+  const ids = Array.from(
+    new Set(rawList.map(extractIdValue).filter((v) => v && v !== "[object Object]"))
+  );
   if (ids.length === 0) throw AppError.badRequest("No IDs provided for bulk delete");
   return ids;
 };

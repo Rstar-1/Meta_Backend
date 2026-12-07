@@ -1,9 +1,33 @@
+import { HTTP_STATUS } from "../../../../../shared/constants";
 import { fileUrl } from "../../../../../shared/middlewares";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
 import { getAuthUser, successResponse } from "../../../../../shared/utils";
-import type { UpdateUserBody, UploadedDocuments, UserListQuery } from "./user.types";
+import type { CreateUserBody, UpdateUserBody, UploadedDocuments, UserListQuery } from "./user.types";
 import * as service from "./user.service";
-import { validateUpdateUser } from "./user.validation";
+import { validateCreateUser, validateUpdateUser } from "./user.validation";
+
+export const createUser: ApiHandler<EmptyParams, CreateUserBody> = async (req, res, next) => {
+  try {
+    const body: CreateUserBody = { ...(req.body ?? {}) };
+    const files = req.files as UploadedDocuments | undefined;
+
+    const image = fileUrl(files?.image?.[0]);
+    if (image) body.image = image;
+
+    const documents = {
+      gstCertificate: fileUrl(files?.gstCertificate?.[0]),
+      panCard: fileUrl(files?.panCard?.[0]),
+      shopPhoto: fileUrl(files?.shopPhoto?.[0]),
+    };
+    if (Object.values(documents).some(Boolean)) body.documents = documents;
+
+    validateCreateUser(body);
+    const data = await service.createUser(body);
+    successResponse(res, data, "User created", HTTP_STATUS.CREATED);
+  } catch (error) {
+    next(error);
+  }
+};
 
 export const getUsers: ApiHandler<EmptyParams, never, UserListQuery> = async (req, res, next) => {
   try {
@@ -63,7 +87,14 @@ export const deleteUser: ApiHandler<IdParams> = async (req, res, next) => {
 
 export const bulkDeleteUsers: ApiHandler<EmptyParams, unknown> = async (req, res, next) => {
   try {
-    const data = await service.bulkDeleteUsers(req.body);
+    const payload =
+      Array.isArray(req.body) || typeof req.body === "string"
+        ? req.body
+        : {
+            ...(req.query ?? {}),
+            ...(req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {}),
+          };
+    const data = await service.bulkDeleteUsers(payload);
     successResponse(res, data, "Users deleted successfully");
   } catch (error) {
     next(error);

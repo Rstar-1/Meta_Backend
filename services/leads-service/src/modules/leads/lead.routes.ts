@@ -16,8 +16,8 @@ const router = Router();
 router.post("/", optionalAuth, handleFormData, createLead);
 
 router.get("/", authMiddleware, checkPermission(PERMISSIONS.LEAD_VIEW), getLeads);
-router.post("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.LEAD_DELETE), bulkDeleteLeads);
-router.delete("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.LEAD_DELETE), bulkDeleteLeads);
+router.post("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.LEAD_DELETE), handleFormData, bulkDeleteLeads);
+router.delete("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.LEAD_DELETE), handleFormData, bulkDeleteLeads);
 router.get("/:id", authMiddleware, checkPermission(PERMISSIONS.LEAD_VIEW), getLeadById);
 router.put("/:id", authMiddleware, checkPermission(PERMISSIONS.LEAD_UPDATE), handleFormData, updateLead);
 router.patch("/:id", authMiddleware, checkPermission(PERMISSIONS.LEAD_UPDATE), handleFormData, updateLead);

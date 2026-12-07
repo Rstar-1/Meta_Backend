@@ -24,7 +24,8 @@ node_modules/
 !/env/*.env.example
 env/
 # Logs
-logs
+logs/
+/logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -55,8 +56,4 @@ Desktop.ini
 .cache/
 .eslintcache
 .stylelintcache
-.DS_Store
-uploads/
-env/dev.env
-
 env/dev.env

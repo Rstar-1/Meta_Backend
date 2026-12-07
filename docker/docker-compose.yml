@@ -44,7 +44,6 @@ services:
     ports:
       - "8002:8002"
     volumes:
-      - ../uploads:/app/uploads
       - ../logs:/app/logs
 
   user-service:
@@ -64,7 +63,6 @@ services:
     ports:
       - "8003:8003"
     volumes:
-      - ../uploads:/app/uploads
       - ../logs:/app/logs
 
   leads-service:
@@ -102,6 +100,22 @@ services:
     volumes:
       - ../logs:/app/logs
 
+  hostinger-service:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: meta-backend-hostinger
+    restart: unless-stopped
+    env_file:
+      - ../env/dev.env
+    environment:
+      HOSTINGER_SERVICE_PORT: 8006
+    command: ["node", "dist/services/hostinger-service/server.js"]
+    ports:
+      - "8006:8006"
+    volumes:
+      - ../logs:/app/logs
+
   gateway:
     build:
       context: ..
@@ -114,6 +128,7 @@ services:
       - user-service
       - leads-service
       - logs-service
+      - hostinger-service
     env_file:
       - ../env/dev.env
     environment:
@@ -123,11 +138,11 @@ services:
       USER_SERVICE_URL: http://user-service:8003
       LEADS_SERVICE_URL: http://leads-service:8004
       LOGS_SERVICE_URL: http://logs-service:8005
+      HOSTINGER_SERVICE_URL: http://hostinger-service:8006
     command: ["node", "dist/gateway/server.js"]
     ports:
       - "5000:5000"
     volumes:
-      - ../uploads:/app/uploads
       - ../logs:/app/logs
 
   nginx:

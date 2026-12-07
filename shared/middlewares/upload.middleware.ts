@@ -1,20 +1,8 @@
-import path from "path";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import multer from "multer";
 import { uploadFileToGitHub, uploadBase64ToGitHub } from "../integrations/github";
-import { UPLOADS_DIR, ensureDirs } from "../utils/ensureDirs";
 
-export const UPLOAD_DIR = UPLOADS_DIR;
-ensureDirs();
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const name = path.basename(file.originalname, ext);
-    cb(null, `${Date.now()}-${name.replace(/\s+/g, "_")}${ext}`);
-  },
-});
+const storage = multer.memoryStorage();
 
 const ALLOWED_TYPES = [
   "image/jpeg",
@@ -146,9 +134,7 @@ export const upload = {
 
 export const fileUrl = (file: Express.Multer.File | undefined): string | undefined => {
   if (!file) return undefined;
-  const ghUrl = (file as Express.Multer.File & { githubUrl?: string }).githubUrl;
-  if (ghUrl) return ghUrl;
-  return file.filename ? `/uploads/${file.filename}` : file.path;
+  return (file as Express.Multer.File & { githubUrl?: string }).githubUrl;
 };
 
 export const handleFormData = (req: Request, res: Response, next: NextFunction): void => {

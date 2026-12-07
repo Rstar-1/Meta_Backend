@@ -23,9 +23,10 @@ import {
   searchFilter,
   str,
   toBool,
+  userWithRole,
   type Filter,
 } from "../../../../../shared/utils";
-import type { UpdateUserBody, UserListQuery } from "./user.types";
+import type { CreateUserBody, UpdateUserBody, UserListQuery } from "./user.types";
 
 const userLookup = (identifier: string): Filter =>
   identifierFilter(identifier, (v) => [{ email: v.toLowerCase() }, { mobile: v }]);
@@ -38,6 +39,64 @@ const findUser = async (identifier: string): Promise<UserDocument> => {
 
 const changeRoleCount = (roleId: unknown, by: 1 | -1) =>
   roleId ? Role.updateOne({ _id: roleId }, { $inc: { count: by } }) : Promise.resolve();
+
+export const createUser = async (data: CreateUserBody) => {
+  const fullname = str(data.fullname || data.fullName || data.name || data.username || data.userName);
+  const emailInput = data.email || data.userEmail || data.emailId;
+  const mobileInput = data.mobile || data.phone || data.phoneNumber || data.contact;
+  const email = emailInput ? str(emailInput).toLowerCase() : undefined;
+  const mobile = mobileInput ? str(mobileInput) : undefined;
+  const password = str(data.password || data.pass);
+
+  if (!fullname) throw AppError.badRequest("Full name is required");
+  if (!email && !mobile) throw AppError.badRequest("Email or mobile is required");
+  if (!password) throw AppError.badRequest("Password is required");
+
+  const queryOr: Array<{ email: string } | { mobile: string }> = [];
+  if (email) queryOr.push({ email });
+  if (mobile) queryOr.push({ mobile });
+
+  if (queryOr.length > 0) {
+    const existing = await User.findOne({ $or: queryOr, isDeleted: false });
+    if (existing) {
+      throw AppError.conflict("User already exists with this email or mobile");
+    }
+  }
+
+  const roleDoc = await resolveRole(data);
+  const validRoleId = roleDoc?._id && isObjectId(roleDoc._id.toString()) ? roleDoc._id : undefined;
+  const assignedRoleName = String(roleDoc?.rolename || roleDoc?.name || data.role || data.rolename || "customer")
+    .toLowerCase()
+    .trim();
+  const isUserRole = assignedRoleName === "user" || assignedRoleName === "customer";
+  const rawClientKey = str(data.clientKey || data.client_key);
+  const clientKeyToStore = isUserRole && rawClientKey ? rawClientKey : null;
+
+  const user = await User.create({
+    ...(str(data.id) ? { id: str(data.id) } : {}),
+    fullname,
+    email: email || undefined,
+    mobile: mobile || undefined,
+    password,
+    roleId: validRoleId,
+    role: roleDoc?.rolename || "customer",
+    clientKey: clientKeyToStore,
+    isActive: data.isActive !== undefined ? toBool(data.isActive) : true,
+    isOtpVerified: data.isOtpVerified !== undefined ? toBool(data.isOtpVerified) : true,
+    image: data.image ?? "",
+    address: parseAddress(data.address),
+    social: parseSocial(data.social),
+    documents: data.documents ?? null,
+  });
+
+  await changeRoleCount(roleDoc?._id, 1);
+  cache.invalidate("users");
+  cache.invalidate("roles");
+  cache.invalidate("roles_counts");
+  eventBus.publish(DOMAIN_EVENTS.USER_CREATED, { entityId: user.id, metadata: { role: user.role } });
+
+  return userWithRole(user, roleDoc);
+};
 
 export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) => {
   const cacheKeyObj = {

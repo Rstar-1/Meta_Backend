@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { authProxy, leadsProxy, logsProxy, roleProxy, userProxy } from "../proxies";
+import { authProxy, hostingerProxy, leadsProxy, logsProxy, roleProxy, userProxy } from "../proxies";
 import healthRoutes from "./health.routes";
 
 const router = Router();
@@ -11,5 +11,6 @@ router.use("/api/auth", authProxy);
 router.use("/api/users", userProxy);
 router.use("/api/leads", leadsProxy);
 router.use("/api/logs", logsProxy);
+router.use("/api/hostinger", hostingerProxy);
 
 export default router;

@@ -21,13 +21,10 @@ const resolveWorkspaceRoot = (): string => {
 export const ROOT_DIR = resolveWorkspaceRoot();
 export const ENV_DIR = path.join(ROOT_DIR, "env");
 export const LOGS_DIR = path.join(ROOT_DIR, "logs");
-export const UPLOADS_DIR = process.env.UPLOADS_DIR || path.join(ROOT_DIR, "uploads");
 
-/** Ensures shared runtime directories (logs, uploads) exist. */
+/** Ensures shared runtime directories (logs) exist. */
 export const ensureDirs = (): void => {
-  for (const dir of [LOGS_DIR, UPLOADS_DIR]) {
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
+  if (!fs.existsSync(LOGS_DIR)) {
+    fs.mkdirSync(LOGS_DIR, { recursive: true });
   }
 };

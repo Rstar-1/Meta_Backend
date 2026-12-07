@@ -4,7 +4,7 @@ Gateway Base URL: `http://localhost:5000`
 
 ## Gateway & Health
 - `GET /` — Gateway banner and downstream service URLs
-- `GET /health` — Gateway health and downstream service probe status (`role-service:8001`, `auth-service:8002`, `user-service:8003`, `leads-service:8004`, `logs-service:8005`)
+- `GET /health` — Gateway health and downstream service probe status (`role-service:8001`, `auth-service:8002`, `user-service:8003`, `leads-service:8004`, `logs-service:8005`, `hostinger-service:8006`)
 
 ## Roles (`/api/roles` -> `role-service:8001`)
 - `GET /api/roles` — List roles
@@ -29,8 +29,9 @@ Gateway Base URL: `http://localhost:5000`
 - `PUT /api/users/profile` — Update current user profile
 - `POST /api/users/upload-documents` — Upload `gstCertificate`, `panCard`, `shopPhoto`
 - `GET /api/users` — List users
+- `POST /api/users` — Create user (JSON or multipart with `image`, `gstCertificate`, `panCard`, `shopPhoto`)
 - `GET /api/users/:id` — Get user
-- `PUT /api/users/:id` — Update user
+- `PUT|PATCH /api/users/:id` — Update user
 - `DELETE /api/users/:id` — Soft/permanent delete user
 - `POST|DELETE /api/users/bulk-delete` — Bulk delete users
 
@@ -48,3 +49,20 @@ All endpoints require `Authorization: Bearer <token>`.
 - `GET /api/logs?type=app|error|access|all&lines=100&level=INFO|WARN|ERROR&search=&order=desc|asc` — Fetch log entries and file metadata for the dashboard
 - `GET /api/logs/files` — List `app.log`, `error.log`, and `access.log` metadata (`sizeBytes`, `updatedAt`, `exists`)
 - `GET /api/logs/:type?lines=100&level=&search=&order=desc|asc` — Fetch entries from a specific log file (`app`, `error`, or `access`)
+
+## Hostinger (`/api/hostinger` -> `hostinger-service:8006`)
+All endpoints require `Authorization: Bearer <token>`.
+- `GET /api/hostinger/status` — Check Hostinger token configuration status
+- `GET /api/hostinger/overview` — Combined summary of websites, domains, subscriptions, and VPS instances
+- `GET /api/hostinger/domains` — List domains portfolio
+- `GET /api/hostinger/domains/:domain` — Get domain details
+- `GET /api/hostinger/domains/:domain/dns` — Get DNS zone records for a domain
+- `PUT /api/hostinger/domains/:domain/dns` — Update DNS zone records
+- `GET /api/hostinger/websites` — List hosting websites
+- `GET /api/hostinger/websites/:domain/analytics` — Get real-time website telemetry (SSL, CDN, cache, subdomains, `public_html` files, order limits)
+- `GET /api/hostinger/orders` — List hosting orders
+- `GET /api/hostinger/subscriptions` — List billing subscriptions
+- `GET /api/hostinger/vps` — List VPS virtual machines
+- `GET /api/hostinger/vps/:id` — Get VPS details
+- `GET /api/hostinger/vps/:id/metrics` — Get VPS CPU/RAM/disk metrics
+- `POST /api/hostinger/vps/:id/:action` — Trigger VPS power action (`start`, `stop`, `restart`)

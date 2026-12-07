@@ -4,12 +4,13 @@
 
 | Component | Port | Responsibility |
 | --- | --- | --- |
-| `gateway/` | `5000` | API Gateway, request ID, logging, rate limit, static uploads, reverse proxy |
+| `gateway/` | `5000` | API Gateway, request ID, logging, rate limit, reverse proxy |
 | `services/role-service/` | `8001` | Roles CRUD, bulk delete, initial role seeding |
 | `services/auth-service/` | `8002` | Registration, OTP verification, login, logout, password reset |
 | `services/user-service/` | `8003` | User profiles, document uploads, user CRUD & vendor scoping |
 | `services/leads-service/` | `8004` | Lead intake, severity tracking, vendor/creator scoping |
 | `services/logs-service/` | `8005` | Protected dashboard log reader (`app.log`, `error.log`, `access.log`) |
+| `services/hostinger-service/` | `8006` | Hostinger API integration (overview, domains, DNS, websites, VPS, subscriptions) |
 
 ## Folder Structure
 
@@ -18,7 +19,7 @@
 │   ├── src/
 │   │   ├── config/       (env.ts, services.config.ts)
 │   │   ├── middlewares/  (logger.middleware.ts, requestId.middleware.ts)
-│   │   ├── proxies/      (role.proxy.ts, auth.proxy.ts, user.proxy.ts, leads.proxy.ts, logs.proxy.ts, index.ts)
+│   │   ├── proxies/      (role.proxy.ts, auth.proxy.ts, user.proxy.ts, leads.proxy.ts, logs.proxy.ts, hostinger.proxy.ts, index.ts)
 │   │   ├── routes/       (health.routes.ts, index.ts)
 │   │   ├── utils/        (proxy.ts)
 │   │   └── app.ts
@@ -40,5 +41,6 @@
     ├── auth-service/     (port 8002)
     ├── user-service/     (port 8003)
     ├── leads-service/    (port 8004)
-    └── logs-service/     (port 8005)
+    ├── logs-service/     (port 8005)
+    └── hostinger-service/ (port 8006)
 ```

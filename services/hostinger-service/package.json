@@ -1,0 +1,9 @@
+{
+  "name": "hostinger-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "../../dist/services/hostinger-service/server.js",
+  "scripts": {
+    "start": "node ../../dist/services/hostinger-service/server.js"
+  }
+}

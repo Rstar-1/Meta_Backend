@@ -23,11 +23,15 @@ export interface Env {
   readonly USER_SERVICE_PORT: number;
   readonly LEADS_SERVICE_PORT: number;
   readonly LOGS_SERVICE_PORT: number;
+  readonly HOSTINGER_SERVICE_PORT: number;
   readonly ROLE_SERVICE_URL: string;
   readonly AUTH_SERVICE_URL: string;
   readonly USER_SERVICE_URL: string;
   readonly LEADS_SERVICE_URL: string;
   readonly LOGS_SERVICE_URL: string;
+  readonly HOSTINGER_SERVICE_URL: string;
+  readonly HOSTINGER_TOKEN: string | undefined;
+  readonly HOSTINGER_API_BASE_URL: string;
   readonly NODE_ENV: string;
   readonly DATABASE: string;
   readonly JWT_SECRET: string;
@@ -69,11 +73,15 @@ export const ENV: Env = Object.freeze({
   USER_SERVICE_PORT: toNumber("USER_SERVICE_PORT", 8003),
   LEADS_SERVICE_PORT: toNumber("LEADS_SERVICE_PORT", 8004),
   LOGS_SERVICE_PORT: toNumber("LOGS_SERVICE_PORT", 8005),
+  HOSTINGER_SERVICE_PORT: toNumber("HOSTINGER_SERVICE_PORT", 8006),
   ROLE_SERVICE_URL: optional("ROLE_SERVICE_URL") ?? `http://localhost:${toNumber("ROLE_SERVICE_PORT", 8001)}`,
   AUTH_SERVICE_URL: optional("AUTH_SERVICE_URL") ?? `http://localhost:${toNumber("AUTH_SERVICE_PORT", 8002)}`,
   USER_SERVICE_URL: optional("USER_SERVICE_URL") ?? `http://localhost:${toNumber("USER_SERVICE_PORT", 8003)}`,
   LEADS_SERVICE_URL: optional("LEADS_SERVICE_URL") ?? `http://localhost:${toNumber("LEADS_SERVICE_PORT", 8004)}`,
   LOGS_SERVICE_URL: optional("LOGS_SERVICE_URL") ?? `http://localhost:${toNumber("LOGS_SERVICE_PORT", 8005)}`,
+  HOSTINGER_SERVICE_URL: optional("HOSTINGER_SERVICE_URL") ?? `http://localhost:${toNumber("HOSTINGER_SERVICE_PORT", 8006)}`,
+  HOSTINGER_TOKEN: optional("HOSTINGER_TOKEN"),
+  HOSTINGER_API_BASE_URL: optional("HOSTINGER_API_BASE_URL") ?? "https://developers.hostinger.com",
   NODE_ENV: envType,
   DATABASE: required("DATABASE"),
   JWT_SECRET: required("JWT_SECRET"),
