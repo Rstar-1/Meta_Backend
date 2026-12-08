@@ -57,6 +57,10 @@ export interface Env {
   readonly META_APP_ID: string | undefined;
   readonly META_APP_SECRET: string | undefined;
   readonly META_GRAPH_VERSION: string;
+  readonly META_CONFIG_ID: string | undefined;
+  readonly FACEBOOK_CALLBACK_URL: string;
+  readonly INSTAGRAM_CALLBACK_URL: string;
+  readonly OAUTH_FRONTEND_REDIRECT_URI: string;
 }
 
 export const ENV: Env = Object.freeze({
@@ -101,4 +105,12 @@ export const ENV: Env = Object.freeze({
   META_APP_ID: optional("META_APP_ID"),
   META_APP_SECRET: optional("META_APP_SECRET"),
   META_GRAPH_VERSION: optional("META_GRAPH_VERSION") ?? "v22.0",
+  META_CONFIG_ID: optional("META_CONFIG_ID"),
+  FACEBOOK_CALLBACK_URL:
+    optional("FACEBOOK_CALLBACK_URL") ??
+    `http://localhost:${toNumber("GATEWAY_PORT", toNumber("PORT", 5000))}/api/auth/oauth/facebook/callback`,
+  INSTAGRAM_CALLBACK_URL:
+    optional("INSTAGRAM_CALLBACK_URL") ??
+    `http://localhost:${toNumber("GATEWAY_PORT", toNumber("PORT", 5000))}/api/auth/oauth/instagram/callback`,
+  OAUTH_FRONTEND_REDIRECT_URI: optional("OAUTH_FRONTEND_REDIRECT_URI") ?? "http://localhost:5173/login",
 });

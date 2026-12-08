@@ -350,8 +350,21 @@ interface MetaOAuthConfig {
   appId: string;
   appSecret: string;
   graphVersion: string;
+  configId?: string;
+  defaultCallbackUrl: string;
   projectId?: string;
 }
+
+export const getDefaultOAuthCallbackUrl = (provider: OAuthProvider): string =>
+  provider === "instagram" ? ENV.INSTAGRAM_CALLBACK_URL : ENV.FACEBOOK_CALLBACK_URL;
+
+export const getFrontendOAuthRedirectUri = (): string => ENV.OAUTH_FRONTEND_REDIRECT_URI;
+
+const cleanMetaConfigId = (raw: unknown): string | undefined => {
+  const val = str(raw).replace(/^META_CONFIG_ID=/i, "").trim();
+  if (!val || /^your_config_id$/i.test(val)) return undefined;
+  return val;
+};
 
 interface MetaPageAccount {
   id: string;
@@ -435,16 +448,18 @@ const specsFromList = (items?: Array<{ name?: string; token?: string }>): Record
   return out;
 };
 
+const pickMetaAppIdFromSpecs = (provider: OAuthProvider, specs: Record<string, string>): string =>
+  provider === "instagram"
+    ? str(specs.INSTAGRAM_APP_ID) || str(specs.META_APP_ID) || str(specs.FACEBOOK_APP_ID)
+    : str(specs.META_APP_ID) || str(specs.FACEBOOK_APP_ID);
+
 const pickMetaAppId = (provider: OAuthProvider, specs: Record<string, string>): string =>
   provider === "instagram"
-    ? str(specs.INSTAGRAM_APP_ID) ||
-      str(specs.META_APP_ID) ||
-      str(specs.FACEBOOK_APP_ID) ||
+    ? pickMetaAppIdFromSpecs(provider, specs) ||
       str(process.env.INSTAGRAM_APP_ID) ||
       str(process.env.META_APP_ID) ||
       str(process.env.FACEBOOK_APP_ID)
-    : str(specs.META_APP_ID) ||
-      str(specs.FACEBOOK_APP_ID) ||
+    : pickMetaAppIdFromSpecs(provider, specs) ||
       str(process.env.META_APP_ID) ||
       str(process.env.FACEBOOK_APP_ID);
 
@@ -492,7 +507,21 @@ const resolveMetaOAuthConfig = async (
     }
   }
 
+  const usingEnvAppId = !pickMetaAppIdFromSpecs(provider, specs);
   const graphVersion = str(specs.META_GRAPH_VERSION) || str(process.env.META_GRAPH_VERSION) || "v22.0";
+  const rawConfigId =
+    provider === "facebook"
+      ? specs.META_CONFIG_ID || (usingEnvAppId ? process.env.META_CONFIG_ID : undefined)
+      : specs.INSTAGRAM_CONFIG_ID || (usingEnvAppId ? process.env.INSTAGRAM_CONFIG_ID : undefined);
+  const configId = cleanMetaConfigId(rawConfigId);
+  const defaultCallbackUrl =
+    provider === "instagram"
+      ? str(specs.INSTAGRAM_CALLBACK_URL) ||
+        str(specs.INSTAGRAM_REDIRECT_URI) ||
+        getDefaultOAuthCallbackUrl(provider)
+      : str(specs.FACEBOOK_CALLBACK_URL) ||
+        str(specs.META_REDIRECT_URI) ||
+        getDefaultOAuthCallbackUrl(provider);
 
   if (!appId) {
     throw AppError.badRequest(
@@ -509,6 +538,8 @@ const resolveMetaOAuthConfig = async (
     appId,
     appSecret,
     graphVersion,
+    configId,
+    defaultCallbackUrl,
     projectId: resolvedProjectId,
   };
 };
@@ -605,8 +636,8 @@ const upsertSocialMediaProjectFromOAuth = async (params: {
 
 export const getOAuthUrl = async (providerRaw: unknown, query: Partial<OAuthUrlQuery>) => {
   const provider = validateOAuthProvider(providerRaw);
-  const { redirectUri, projectId } = validateOAuthUrlQuery(query);
-  const config = await resolveMetaOAuthConfig(provider, projectId, false);
+  const config = await resolveMetaOAuthConfig(provider, str(query.projectId) || undefined, false);
+  const { redirectUri } = validateOAuthUrlQuery(query, config.defaultCallbackUrl);
   const state = createOAuthState(provider, config.projectId);
 
   const authUrl = new URL(`${META_DIALOG_BASE}/${config.graphVersion}/dialog/oauth`);
@@ -614,12 +645,19 @@ export const getOAuthUrl = async (providerRaw: unknown, query: Partial<OAuthUrlQ
   authUrl.searchParams.set("redirect_uri", redirectUri);
   authUrl.searchParams.set("state", state);
   authUrl.searchParams.set("response_type", "code");
-  authUrl.searchParams.set("scope", OAUTH_SCOPES[provider].join(","));
+  authUrl.searchParams.set("display", "popup");
+  if (config.configId) {
+    authUrl.searchParams.set("config_id", config.configId);
+    authUrl.searchParams.set("override_default_response_type", "true");
+  } else {
+    authUrl.searchParams.set("scope", OAUTH_SCOPES[provider].join(","));
+  }
 
   return {
     provider,
     url: authUrl.toString(),
     state,
+    redirectUri,
   };
 };
 
@@ -628,9 +666,13 @@ export const oauthLoginCallback = async (
   body: Partial<OAuthCallbackBody>
 ) => {
   const provider = validateOAuthProvider(providerRaw);
-  const { code, state, redirectUri, projectId } = validateOAuthCallback(body);
-  const stateData = verifyOAuthState(state, provider);
-  const config = await resolveMetaOAuthConfig(provider, projectId || stateData.projectId, true);
+  const stateData = verifyOAuthState(str(body.state) || undefined, provider);
+  const config = await resolveMetaOAuthConfig(
+    provider,
+    str(body.projectId) || stateData.projectId,
+    true
+  );
+  const { code, redirectUri } = validateOAuthCallback(body, config.defaultCallbackUrl);
 
   const tokenUrl = new URL(`${META_GRAPH_BASE}/${config.graphVersion}/oauth/access_token`);
   tokenUrl.searchParams.set("client_id", config.appId);
@@ -743,7 +785,7 @@ export const oauthLoginCallback = async (
     const validRoleId = roleDoc?._id && isObjectId(roleDoc._id.toString()) ? roleDoc._id : undefined;
     user = await User.create({
       fullname,
-      email: email || undefined,
+      ...(email ? { email } : {}),
       password: crypto.randomBytes(24).toString("hex"),
       roleId: validRoleId,
       role: roleDoc?.rolename || roles.CUSTOMER,

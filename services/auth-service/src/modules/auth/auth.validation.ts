@@ -87,9 +87,10 @@ export const validateOAuthProvider = (providerRaw: unknown): OAuthProvider => {
 };
 
 export const validateOAuthUrlQuery = (
-  query: Partial<OAuthUrlQuery>
+  query: Partial<OAuthUrlQuery>,
+  fallbackRedirectUri?: string
 ): { redirectUri: string; projectId?: string } => {
-  const rawRedirect = str(query.redirectUri);
+  const rawRedirect = str(query.redirectUri) || str(fallbackRedirectUri);
   if (!rawRedirect) {
     throw AppError.badRequest("redirectUri is required");
   }
@@ -99,13 +100,14 @@ export const validateOAuthUrlQuery = (
 };
 
 export const validateOAuthCallback = (
-  body: Partial<OAuthCallbackBody>
+  body: Partial<OAuthCallbackBody>,
+  fallbackRedirectUri?: string
 ): { code: string; state?: string; redirectUri: string; projectId?: string } => {
   const code = str(body.code);
   if (!code) {
     throw AppError.badRequest("Authorization code is required");
   }
-  const rawRedirect = str(body.redirectUri);
+  const rawRedirect = str(body.redirectUri) || str(fallbackRedirectUri);
   if (!rawRedirect) {
     throw AppError.badRequest("redirectUri is required");
   }

@@ -114,7 +114,10 @@ export const test: ApiHandler = async (_req, res, next) => {
 export const getOAuthUrl: ApiHandler<EmptyParams, unknown> = async (req, res, next) => {
   try {
     const provider = validateOAuthProvider(req.params.provider);
-    const query = validateOAuthUrlQuery(req.query as Partial<OAuthUrlQuery>);
+    const query = validateOAuthUrlQuery(
+      req.query as Partial<OAuthUrlQuery>,
+      service.getDefaultOAuthCallbackUrl(provider)
+    );
     const data = await service.getOAuthUrl(provider, query);
     successResponse(res, data, "OAuth URL generated");
   } catch (error) {
@@ -123,16 +126,50 @@ export const getOAuthUrl: ApiHandler<EmptyParams, unknown> = async (req, res, ne
 };
 
 export const oauthCallback: ApiHandler<EmptyParams, OAuthCallbackBody> = async (req, res, next) => {
+  const isBrowserGet = req.method === "GET";
   try {
     const provider = validateOAuthProvider(req.params.provider);
-    const payload =
-      req.method === "GET"
-        ? (req.query as Partial<OAuthCallbackBody>)
-        : (req.body ?? {});
-    const body = validateOAuthCallback(payload);
+    if (isBrowserGet) {
+      const q = req.query as Record<string, unknown>;
+      const oauthError = String(q.error_description || q.error || "").trim();
+      if (oauthError) {
+        const errUrl = new URL(service.getFrontendOAuthRedirectUri());
+        errUrl.searchParams.set("error_description", oauthError);
+        errUrl.searchParams.set("provider", provider);
+        res.redirect(errUrl.toString());
+        return;
+      }
+    }
+
+    const payload = isBrowserGet
+      ? (req.query as Partial<OAuthCallbackBody>)
+      : (req.body ?? {});
+    const body = validateOAuthCallback(
+      payload,
+      isBrowserGet ? service.getDefaultOAuthCallbackUrl(provider) : undefined
+    );
     const data = await service.oauthLoginCallback(provider, body);
+
+    if (isBrowserGet) {
+      const redirectUrl = new URL(service.getFrontendOAuthRedirectUri());
+      redirectUrl.searchParams.set("token", data.token);
+      redirectUrl.searchParams.set("user", JSON.stringify(data.user));
+      redirectUrl.searchParams.set("provider", provider);
+      res.redirect(redirectUrl.toString());
+      return;
+    }
+
     successResponse(res, data, "OAuth login successful");
   } catch (error) {
+    if (isBrowserGet) {
+      const errUrl = new URL(service.getFrontendOAuthRedirectUri());
+      errUrl.searchParams.set(
+        "error_description",
+        error instanceof Error ? error.message : "OAuth login failed"
+      );
+      res.redirect(errUrl.toString());
+      return;
+    }
     next(error);
   }
 };
