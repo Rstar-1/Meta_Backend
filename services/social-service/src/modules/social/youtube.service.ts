@@ -60,21 +60,50 @@ const googleJsonRequest = async <T = unknown>(
       error_description?: string;
       message?: string;
     };
-    const msg =
-      (typeof err.error === "object" ? err.error?.message : err.error) ||
-      err.error_description ||
-      err.message ||
+    const parsedErr = err as {
+      error?: { message?: string; errors?: Array<{ reason?: string; message?: string }> } | string;
+      error_description?: string;
+      message?: string;
+    };
+    const reason =
+      typeof parsedErr.error === "object" ? parsedErr.error?.errors?.[0]?.reason : undefined;
+    const rawMsg =
+      (typeof parsedErr.error === "object" ? parsedErr.error?.message : parsedErr.error) ||
+      parsedErr.error_description ||
+      parsedErr.message ||
       `YouTube API error (${res.status})`;
-    logger.error(`[YOUTUBE API ERROR] ${urlStr} -> ${res.status}: ${msg}`);
-    throw new AppError(msg, res.status);
+    const msg =
+      reason === "youtubeSignupRequired"
+        ? "This Google account does not have a YouTube channel yet. Create a channel on YouTube and reconnect YouTube OAuth."
+        : res.status === 401 && rawMsg === "Unauthorized"
+          ? "YouTube authorization failed (channel missing or token expired). Ensure a YouTube channel exists on this Google account and reconnect YouTube OAuth."
+          : rawMsg;
+    logger.error(`[YOUTUBE API ERROR] ${urlStr} -> ${res.status}${reason ? ` (${reason})` : ""}: ${msg}`);
+    const statusOut =
+      reason === "youtubeSignupRequired"
+        ? HTTP_STATUS.BAD_REQUEST
+        : res.status === 401
+          ? 502
+          : res.status;
+    const appErr = new AppError(msg, statusOut) as AppError & {
+      upstreamStatus?: number;
+      youtubeReason?: string;
+    };
+    appErr.upstreamStatus = res.status;
+    if (reason) appErr.youtubeReason = reason;
+    throw appErr;
   }
 
   return parsed as T;
 };
 
-export const getYoutubeOAuthUrl = (creds: SocialCredentials, state = "youtube"): string => {
+export const getYoutubeOAuthUrl = (
+  creds: SocialCredentials,
+  state = "youtube",
+  redirectUriOverride?: string
+): string => {
   const clientId = str(creds.youtubeClientId);
-  const redirectUri = str(creds.youtubeRedirectUri);
+  const redirectUri = str(redirectUriOverride || creds.youtubeRedirectUri);
   if (!clientId || !redirectUri) {
     throw AppError.badRequest("YOUTUBE_CLIENT_ID and YOUTUBE_REDIRECT_URI are required for Google OAuth 2.0");
   }
@@ -153,6 +182,29 @@ const resolveYoutubeToken = async (creds: SocialCredentials): Promise<string> =>
   return "";
 };
 
+const withYoutubeTokenRetry = async <T>(
+  creds: SocialCredentials,
+  fn: (token: string) => Promise<T>
+): Promise<T> => {
+  const token = await resolveYoutubeToken(creds);
+  try {
+    return await fn(token);
+  } catch (err) {
+    const typedErr = err as AppError & { upstreamStatus?: number; youtubeReason?: string };
+    const isUnauthorized =
+      err instanceof AppError &&
+      (typedErr.statusCode === 401 || typedErr.upstreamStatus === 401) &&
+      typedErr.youtubeReason !== "youtubeSignupRequired";
+    const canRefresh =
+      isUnauthorized &&
+      Boolean(str(creds.youtubeRefreshToken) && str(creds.youtubeClientId) && str(creds.youtubeClientSecret));
+    if (!canRefresh) throw err;
+    const freshToken = await refreshYoutubeAccessToken(creds);
+    await creds.onYoutubeTokenRefreshed?.(freshToken);
+    return fn(freshToken);
+  }
+};
+
 const readMediaBinary = async (mediaUrl: string): Promise<{ buffer: Buffer; mimeType: string }> => {
   const raw = str(mediaUrl);
   if (!raw) throw AppError.badRequest("A video mediaUrl is required to publish on YouTube");
@@ -184,7 +236,84 @@ export interface YoutubePublishInput {
   tags?: string[];
 }
 
-/** Uploads Videos or Shorts via YouTube Data API v3 videos.insert (Shorts use the same workflow). */
+const parseYoutubeUploadError = async (res: Response, label: string): Promise<never> => {
+  const text = await res.text().catch(() => "");
+  let parsed: {
+    error?: { message?: string; errors?: Array<{ reason?: string }> } | string;
+    message?: string;
+  } = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      parsed = { message: text };
+    }
+  }
+  const reason = typeof parsed.error === "object" ? parsed.error?.errors?.[0]?.reason : undefined;
+  const rawMsg =
+    (typeof parsed.error === "object" ? parsed.error?.message : parsed.error) ||
+    parsed.message ||
+    `YouTube upload error (${res.status})`;
+  const msg =
+    reason === "youtubeSignupRequired"
+      ? "This Google account does not have a YouTube channel yet. Create a channel on YouTube and reconnect YouTube OAuth."
+      : res.status === 401 && rawMsg === "Unauthorized"
+        ? "YouTube authorization failed (channel missing or token expired). Ensure a YouTube channel exists on this Google account and reconnect YouTube OAuth."
+        : rawMsg;
+  logger.error(`[YOUTUBE UPLOAD ERROR] ${label} -> ${res.status}${reason ? ` (${reason})` : ""}: ${msg}`);
+  const statusOut =
+    reason === "youtubeSignupRequired"
+      ? HTTP_STATUS.BAD_REQUEST
+      : res.status === 401
+        ? 502
+        : res.status;
+  const appErr = new AppError(msg, statusOut) as AppError & { upstreamStatus?: number; youtubeReason?: string };
+  appErr.upstreamStatus = res.status;
+  if (reason) appErr.youtubeReason = reason;
+  throw appErr;
+};
+
+const uploadResumableVideo = async (
+  activeToken: string,
+  metadata: Record<string, unknown>,
+  buffer: Buffer,
+  mimeType: string
+): Promise<{ id: string; snippet?: { title?: string } }> => {
+  const initRes = await fetch(`${YOUTUBE_UPLOAD_BASE}/videos?uploadType=resumable&part=snippet,status`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${activeToken}`,
+      "Content-Type": "application/json; charset=UTF-8",
+      "X-Upload-Content-Length": String(buffer.length),
+      "X-Upload-Content-Type": mimeType,
+    },
+    body: JSON.stringify(metadata),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!initRes.ok) {
+    return parseYoutubeUploadError(initRes, "resumable-init");
+  }
+  const uploadUrl = initRes.headers.get("location");
+  if (!uploadUrl) {
+    throw new AppError("YouTube resumable upload URL was not returned", 502);
+  }
+  const uploadRes = await fetch(uploadUrl, {
+    method: "PUT",
+    headers: {
+      "Content-Type": mimeType,
+      "Content-Length": String(buffer.length),
+    },
+    body: new Uint8Array(buffer),
+    signal: AbortSignal.timeout(180000),
+  });
+  if (!uploadRes.ok) {
+    return parseYoutubeUploadError(uploadRes, "resumable-put");
+  }
+  const text = await uploadRes.text();
+  return (text ? JSON.parse(text) : {}) as { id: string; snippet?: { title?: string } };
+};
+
+/** Uploads Videos or Shorts via YouTube Data API v3 videos.insert (resumable for >4MB or longer uploads). */
 export const publishVideoOrShort = async (input: YoutubePublishInput, creds: SocialCredentials) => {
   const token = await resolveYoutubeToken(creds);
   if (!token) {
@@ -215,24 +344,9 @@ export const publishVideoOrShort = async (input: YoutubePublishInput, creds: Soc
     },
   };
 
-  const boundary = `meta_yt_${Date.now()}`;
-  const head = Buffer.from(
-    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
-    "utf8"
+  const created = await withYoutubeTokenRetry(creds, (activeToken) =>
+    uploadResumableVideo(activeToken, metadata, buffer, mimeType)
   );
-  const tail = Buffer.from(`\r\n--${boundary}--`, "utf8");
-  const body = Buffer.concat([head, buffer, tail]);
-
-  const url = `${YOUTUBE_UPLOAD_BASE}/videos?uploadType=multipart&part=snippet,status`;
-  const created = await googleJsonRequest<{ id: string; snippet?: { title?: string } }>(url, {
-    method: "POST",
-    token,
-    body,
-    headers: {
-      "Content-Type": `multipart/related; boundary=${boundary}`,
-      "Content-Length": String(body.length),
-    },
-  });
 
   return {
     externalId: created.id,
@@ -291,9 +405,11 @@ export const fetchVideos = async (creds: SocialCredentials, maxResults = 25) => 
   }
   if (!token && apiKey) channelUrl.searchParams.set("key", apiKey);
 
-  const channelRes = await googleJsonRequest<YoutubeChannelResponse>(channelUrl.toString(), {
-    token: token || undefined,
-  });
+  const channelRes = await withYoutubeTokenRetry(creds, (activeToken) =>
+    googleJsonRequest<YoutubeChannelResponse>(channelUrl.toString(), {
+      token: activeToken || undefined,
+    })
+  );
   const channel = channelRes.items?.[0];
   if (!channel) {
     return { configured: true, channel: null, videos: [] as SocialFeedItem[] };

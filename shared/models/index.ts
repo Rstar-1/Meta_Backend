@@ -4,6 +4,7 @@ export * from "./Otp.model";
 export * from "./Lead.model";
 export * from "./Project.model";
 export * from "./SocialPost.model";
+export * from "./SocialConnection.model";
 export * from "./Review.schema";
 export * from "./BlogCategory.model";
 export * from "./Blog.model";

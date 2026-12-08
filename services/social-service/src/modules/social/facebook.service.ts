@@ -21,7 +21,18 @@ const emptyMetrics = (): SocialMetricsSummary => ({
   engagement: 0,
 });
 
-const graphVersion = (creds: SocialCredentials): string => str(creds.metaGraphVersion) || "v22.0";
+const graphVersion = (creds: SocialCredentials): string => str(creds.metaGraphVersion) || "v27.0";
+
+const buildFormBody = (body?: Record<string, unknown>): URLSearchParams | undefined => {
+  if (!body) return undefined;
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(body)) {
+    if (v !== undefined && v !== null && v !== "") {
+      params.set(k, String(v));
+    }
+  }
+  return params;
+};
 
 const graphRequest = async <T = unknown>(
   path: string,
@@ -36,13 +47,14 @@ const graphRequest = async <T = unknown>(
     }
   }
 
+  const formBody = buildFormBody(options.body);
   const res = await fetch(url.toString(), {
     method: options.method ?? "GET",
     headers: {
       Accept: "application/json",
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(formBody ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
     },
-    ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+    ...(formBody ? { body: formBody.toString() } : {}),
     signal: AbortSignal.timeout(20000),
   });
 
@@ -63,24 +75,35 @@ const graphRequest = async <T = unknown>(
     };
     const msg = errObj.error?.message || errObj.message || `Meta Graph API error (${res.status})`;
     logger.error(`[FACEBOOK API ERROR] ${path} -> ${res.status}: ${msg}`);
-    throw new AppError(msg, res.status);
+    throw new AppError(msg, res.status === 401 ? 502 : res.status);
   }
 
   return parsed as T;
 };
 
-export const getFacebookOAuthUrl = (creds: SocialCredentials, state = "facebook"): string => {
+export const getFacebookOAuthUrl = (
+  creds: SocialCredentials,
+  state = "facebook",
+  redirectUriOverride?: string
+): string => {
   const appId = str(creds.metaAppId);
-  const redirectUri = str(creds.metaRedirectUri);
+  const redirectUri = str(redirectUriOverride || creds.metaRedirectUri);
   if (!appId || !redirectUri) {
     throw AppError.badRequest("META_APP_ID and META_REDIRECT_URI are required for Meta OAuth");
   }
   const url = new URL(`${META_DIALOG_BASE}/${graphVersion(creds)}/dialog/oauth`);
   url.searchParams.set("client_id", appId);
   url.searchParams.set("redirect_uri", redirectUri);
-  url.searchParams.set("scope", FB_SCOPES);
   url.searchParams.set("response_type", "code");
+  url.searchParams.set("display", "popup");
   url.searchParams.set("state", state);
+  const configId = str(creds.metaConfigId);
+  if (configId) {
+    url.searchParams.set("config_id", configId);
+    url.searchParams.set("override_default_response_type", "true");
+  } else {
+    url.searchParams.set("scope", FB_SCOPES);
+  }
   return url.toString();
 };
 
@@ -96,7 +119,7 @@ export const exchangeFacebookCode = async (
     throw AppError.badRequest("META_APP_ID, META_APP_SECRET, and META_REDIRECT_URI are required");
   }
 
-  const tokenData = await graphRequest<{ access_token: string; token_type?: string; expires_in?: number }>(
+  const shortData = await graphRequest<{ access_token: string; token_type?: string; expires_in?: number }>(
     "/oauth/access_token",
     creds,
     {
@@ -109,12 +132,46 @@ export const exchangeFacebookCode = async (
     }
   );
 
-  let pages: Array<{ id: string; name: string; access_token?: string }> = [];
+  let tokenData = shortData;
   try {
-    const accounts = await graphRequest<{ data?: Array<{ id: string; name: string; access_token?: string }> }>(
+    const longData = await graphRequest<{ access_token?: string; token_type?: string; expires_in?: number }>(
+      "/oauth/access_token",
+      creds,
+      {
+        query: {
+          grant_type: "fb_exchange_token",
+          client_id: appId,
+          client_secret: appSecret,
+          fb_exchange_token: shortData.access_token,
+        },
+      }
+    );
+    if (str(longData.access_token)) {
+      tokenData = { ...shortData, ...longData, access_token: str(longData.access_token) };
+    }
+  } catch {
+    /* keep short-lived token if long-lived exchange is unavailable */
+  }
+
+  let pages: Array<{
+    id: string;
+    name: string;
+    access_token?: string;
+    fan_count?: number;
+    followers_count?: number;
+    picture?: { data?: { url?: string } };
+    instagram_business_account?: { id: string; username?: string; name?: string; profile_picture_url?: string };
+  }> = [];
+  try {
+    const accounts = await graphRequest<{ data?: typeof pages }>(
       "/me/accounts",
       creds,
-      { query: { access_token: tokenData.access_token } }
+      {
+        query: {
+          access_token: tokenData.access_token,
+          fields: "id,name,access_token,fan_count,followers_count,picture{url},instagram_business_account{id,username,name,profile_picture_url}",
+        },
+      }
     );
     pages = Array.isArray(accounts.data) ? accounts.data : [];
   } catch {
@@ -156,7 +213,7 @@ export const publishPageContent = async (input: FacebookPublishInput, creds: Soc
         access_token: token,
       },
     });
-  } else if ((type === "photo" || type === "image") && mediaUrl) {
+  } else if ((type === "photo" || type === "image" || type === "story") && mediaUrl) {
     result = await graphRequest<{ id?: string; post_id?: string }>(
       `/${encodeURIComponent(pageId)}/photos`,
       creds,
@@ -223,7 +280,7 @@ export const fetchPosts = async (creds: SocialCredentials, limit = 25) => {
       access_token: token,
       limit: String(Math.min(Math.max(limit, 1), 50)),
       fields:
-        "id,message,created_time,full_picture,permalink_url,shares,likes.summary(true),comments.summary(true),comments.limit(5){id,from,message,created_time}",
+        "id,message,created_time,full_picture,permalink_url,shares,likes.summary(true),comments.summary(true).limit(5){id,from,message,created_time}",
     },
   });
 
@@ -286,12 +343,17 @@ export const fetchInsights = async (creds: SocialCredentials) => {
     );
   }
 
-  const [{ posts }, pageInfo] = await Promise.all([
-    fetchPosts(creds, 25),
+  let postsNotice = "";
+  const [postsRes, pageInfo] = await Promise.all([
+    fetchPosts(creds, 25).catch((err) => {
+      postsNotice = err instanceof Error ? err.message : "Page posts unavailable for token scope";
+      return { configured: true, posts: [] as SocialFeedItem[] };
+    }),
     graphRequest<FbPageInfo>(`/${encodeURIComponent(pageId)}`, creds, {
       query: { access_token: token, fields: "id,name,fan_count,followers_count" },
     }).catch(() => ({ id: pageId })),
   ]);
+  const { posts } = postsRes;
 
   const metrics = posts.reduce((acc, p) => {
     acc.likes += p.metrics.likes;
@@ -306,15 +368,13 @@ export const fetchInsights = async (creds: SocialCredentials) => {
     const ins = await graphRequest<FbInsightsRes>(`/${encodeURIComponent(pageId)}/insights`, creds, {
       query: {
         access_token: token,
-        metric: "page_impressions,page_impressions_unique,page_post_engagements,page_views_total",
+        metric: "page_post_engagements,page_views_total",
         period: "day",
       },
     });
     for (const metric of ins.data ?? []) {
       const latest = metric.values?.[metric.values.length - 1]?.value;
       const numVal = typeof latest === "number" ? latest : 0;
-      if (metric.name === "page_impressions") metrics.impressions = Math.max(metrics.impressions, numVal);
-      if (metric.name === "page_impressions_unique") metrics.reach = Math.max(metrics.reach, numVal);
       if (metric.name === "page_post_engagements") metrics.engagement = Math.max(metrics.engagement, numVal);
       if (metric.name === "page_views_total") metrics.views = Math.max(metrics.views, numVal);
     }
@@ -328,6 +388,6 @@ export const fetchInsights = async (creds: SocialCredentials) => {
     page: pageInfo,
     metrics,
     postsCount: posts.length,
-    insightsNotice: insightsNotice || undefined,
+    insightsNotice: [postsNotice, insightsNotice].filter(Boolean).join(" | ") || undefined,
   };
 };

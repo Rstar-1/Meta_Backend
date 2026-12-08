@@ -795,6 +795,9 @@ export const oauthLoginCallback = async (
       social: [socialEntry],
       lastLogin: new Date(),
     });
+    if (roleDoc?._id) {
+      await Role.updateOne({ _id: roleDoc._id }, { $inc: { count: 1 } });
+    }
   }
 
   try {

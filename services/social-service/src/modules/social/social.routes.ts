@@ -5,7 +5,10 @@ import {
   approvePost,
   createPost,
   deletePost,
+  disconnectConnection,
+  generateAiContent,
   getAnalytics,
+  getConnections,
   getFeed,
   getOAuthUrl,
   getOverview,
@@ -14,6 +17,7 @@ import {
   oauthCallback,
   oauthExchange,
   publishPost,
+  saveCredentials,
   updatePost,
 } from "./social.controller";
 
@@ -28,7 +32,12 @@ router.get("/overview", checkPermission(PERMISSIONS.SOCIAL_VIEW), getOverview);
 router.get("/feed", checkPermission(PERMISSIONS.SOCIAL_VIEW), getFeed);
 router.get("/analytics", checkPermission(PERMISSIONS.SOCIAL_VIEW), getAnalytics);
 router.get("/:platform/oauth/url", getOAuthUrl);
+router.post("/:platform/oauth/callback", oauthCallback);
 router.post("/:platform/oauth/exchange", oauthExchange);
+router.get("/connections", checkPermission(PERMISSIONS.SOCIAL_VIEW), getConnections);
+router.delete("/connections/:id", checkPermission(PERMISSIONS.SOCIAL_DELETE), disconnectConnection);
+router.post("/credentials", checkPermission(PERMISSIONS.SOCIAL_CREATE), saveCredentials);
+router.post("/ai/generate", checkPermission(PERMISSIONS.SOCIAL_CREATE), generateAiContent);
 
 router.get("/posts", checkPermission(PERMISSIONS.SOCIAL_VIEW), getPosts);
 router.post("/posts", checkPermission(PERMISSIONS.SOCIAL_CREATE), handleFormData, createPost);

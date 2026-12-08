@@ -4,8 +4,8 @@ import type { ApproveSocialPostBody, CreateSocialPostBody } from "./social.types
 
 const PLATFORM_MEDIA_RULES: Record<SocialPlatform, readonly SocialContentType[]> = {
   youtube: ["video", "short"],
-  facebook: ["post", "photo", "image", "video", "reel"],
-  instagram: ["image", "photo", "reel", "carousel", "video", "post"],
+  facebook: ["post", "photo", "image", "video", "reel", "story"],
+  instagram: ["image", "photo", "reel", "carousel", "video", "post", "story"],
 };
 
 export const validatePlatformParam = (raw: unknown): SocialPlatform => {

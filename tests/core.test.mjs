@@ -23,6 +23,7 @@ const facebookService = require("../dist/services/social-service/src/modules/soc
 const instagramService = require("../dist/services/social-service/src/modules/social/instagram.service.js");
 const socialService = require("../dist/services/social-service/src/modules/social/social.service.js");
 const authService = require("../dist/services/auth-service/src/modules/auth/auth.service.js");
+const userService = require("../dist/services/user-service/src/modules/users/user.service.js");
 const { computeReadTime } = require("../dist/services/blog-service/src/modules/blogs/blog.service.js");
 const { SEO_SEED } = require("../dist/services/seo-service/src/modules/seo/seo.seed.js");
 
@@ -33,6 +34,7 @@ test("shared exports expected models including Ecom_api catalog, blog, and SEO m
   assert.ok(shared.models.Lead);
   assert.ok(shared.models.Project);
   assert.ok(shared.models.SocialPost);
+  assert.ok(shared.models.SocialConnection);
   assert.ok(shared.models.Blog);
   assert.ok(shared.models.BlogCategory);
   assert.ok(shared.models.Product);
@@ -467,11 +469,16 @@ test("social-service youtube, facebook, and instagram services build OAuth URLs,
   };
 
   assert.match(youtubeService.getYoutubeOAuthUrl(creds), /accounts\.google\.com\/o\/oauth2\/v2\/auth/);
-  assert.match(facebookService.getFacebookOAuthUrl(creds), /facebook\.com\/v22\.0\/dialog\/oauth/);
+  assert.match(youtubeService.getYoutubeOAuthUrl(creds), /youtube\.upload/);
+  assert.match(facebookService.getFacebookOAuthUrl(creds), /facebook\.com\/v27\.0\/dialog\/oauth/);
   assert.match(instagramService.getInstagramOAuthUrl(creds), /instagram_content_publish/);
 
+  let fbFieldsParam = "";
   t.mock.method(globalThis, "fetch", async (url) => {
     const u = String(url);
+    if (u.includes("/fb_page_1/posts")) {
+      fbFieldsParam = new URL(u).searchParams.get("fields") || "";
+    }
     if (u.includes("googleapis.com/youtube/v3/channels")) {
       return new Response(
         JSON.stringify({
@@ -510,7 +517,7 @@ test("social-service youtube, facebook, and instagram services build OAuth URLs,
     }
     if (u.includes("/fb_page_1/insights")) {
       return new Response(
-        JSON.stringify({ data: [{ name: "page_impressions", values: [{ value: 500 }] }, { name: "page_impressions_unique", values: [{ value: 420 }] }] }),
+        JSON.stringify({ data: [{ name: "page_views_total", values: [{ value: 500 }] }, { name: "page_post_engagements", values: [{ value: 420 }] }] }),
         { status: 200, headers: { "content-type": "application/json" } }
       );
     }
@@ -521,8 +528,19 @@ test("social-service youtube, facebook, and instagram services build OAuth URLs,
       );
     }
     if (u.includes("/ig_acc_1/insights")) {
+      if (u.includes("metric_type=total_value")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { name: "views", total_value: { value: 950 } },
+              { name: "total_interactions", total_value: { value: 120 } },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
       return new Response(
-        JSON.stringify({ data: [{ name: "reach", values: [{ value: 800 }] }, { name: "impressions", values: [{ value: 950 }] }] }),
+        JSON.stringify({ data: [{ name: "reach", values: [{ value: 800 }] }] }),
         { status: 200, headers: { "content-type": "application/json" } }
       );
     }
@@ -535,14 +553,27 @@ test("social-service youtube, facebook, and instagram services build OAuth URLs,
   assert.equal(yt.metrics.shares, 4);
 
   const fb = await facebookService.fetchInsights(creds);
-  assert.equal(fb.metrics.impressions, 500);
-  assert.equal(fb.metrics.reach, 420);
+  assert.equal(fb.metrics.views, 500);
+  assert.equal(fb.metrics.engagement, 420);
   assert.equal(fb.metrics.shares, 3);
+  assert.ok(fbFieldsParam.includes("comments.summary(true).limit(5)"));
+  assert.equal(fbFieldsParam.includes(",comments.limit(5)"), false);
 
   const ig = await instagramService.fetchInsights(creds);
   assert.equal(ig.metrics.reach, 800);
-  assert.equal(ig.metrics.impressions, 950);
+  assert.equal(ig.metrics.views, 950);
+  assert.equal(ig.metrics.engagement, 120);
   assert.equal(ig.metrics.likes, 25);
+
+  const ai = await socialService.generateAiContent({
+    platform: "instagram",
+    contentType: "reel",
+    prompt: "Launch our new summer collection",
+    tone: "Playful & Bold",
+  });
+  assert.ok(ai.title);
+  assert.ok(ai.caption.includes("Launch our new summer collection"));
+  assert.ok(Array.isArray(ai.hashtags) && ai.hashtags.length > 0);
 });
 
 test("social-service resolves YouTube and Meta credentials from project-service instead of dev.env", async (t) => {
@@ -728,10 +759,230 @@ test("auth-service oauthLoginCallback exchanges code, fetches Meta profile & pag
   assert.equal(result.oauth.instagramAccountsCount, 1);
 });
 
+test("auth-service creates a verified user record for a new Facebook OAuth login", async (t) => {
+  const { User, Role } = shared.models;
+  const roleId = { toString: () => "67f1a2b3c4d5e6f7a8b9c0d2" };
+  const roleDoc = {
+    _id: roleId,
+    rolename: "customer",
+    name: "customer",
+    permissions: [],
+    pages: [],
+  };
+  const createdUser = {
+    _id: { toString: () => "67f1a2b3c4d5e6f7a8b9c0d1" },
+    id: "USER-008",
+    fullname: "Facebook Login User",
+    email: "facebook@example.com",
+    role: "customer",
+    roleId,
+    isActive: true,
+    isOtpVerified: true,
+    image: "https://cdn.example.com/avatar.jpg",
+    social: [],
+    toJSON() {
+      return {
+        id: this.id,
+        fullname: this.fullname,
+        email: this.email,
+        role: this.role,
+        roleId: this.roleId,
+        isActive: this.isActive,
+        isOtpVerified: this.isOtpVerified,
+        image: this.image,
+        social: this.social,
+      };
+    },
+  };
+
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = String(url);
+    if (u.includes("/api/projects/internal/credentials/socialmedia")) {
+      return new Response(JSON.stringify({
+        success: true,
+        data: {
+          projectId: "PRJ-META-1",
+          type: "socialmedia",
+          specs: { META_APP_ID: "meta_app_12345", META_APP_SECRET: "meta_secret_67890" },
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (u.includes("/oauth/access_token")) {
+      return new Response(JSON.stringify({ access_token: "meta_tok_long_abc" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.includes("/me/accounts")) {
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.includes("/me?")) {
+      return new Response(JSON.stringify({
+        id: "meta_user_new",
+        name: "Facebook Login User",
+        email: "facebook@example.com",
+        picture: { data: { url: "https://cdn.example.com/avatar.jpg" } },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+
+  let createdData;
+  t.mock.method(User, "findOne", async () => null);
+  t.mock.method(User, "create", async (data) => {
+    createdData = data;
+    return createdUser;
+  });
+  t.mock.method(Role, "findOne", async () => roleDoc);
+  const updateRole = t.mock.method(Role, "updateOne", async () => ({ modifiedCount: 1 }));
+
+  const state = authService.createOAuthState("facebook", "PRJ-META-1");
+  const result = await authService.oauthLoginCallback("facebook", {
+    code: "oauth_code_new",
+    state,
+    redirectUri: "http://localhost:5173/login",
+  });
+
+  assert.ok(result.token);
+  assert.equal(createdData.fullname, "Facebook Login User");
+  assert.equal(createdData.email, "facebook@example.com");
+  assert.equal(createdData.isOtpVerified, true);
+  assert.equal(createdData.social[0].provider, "facebook");
+  assert.equal(createdData.social[0].metaId, "meta_user_new");
+  assert.equal(createdData.image, "https://cdn.example.com/avatar.jpg");
+  assert.equal(updateRole.mock.callCount(), 1);
+});
+
+test("user-service user list reflects users created by auth-service immediately", async (t) => {
+  const { User } = shared.models;
+  let rows = [];
+  const query = {
+    populate() { return this; },
+    sort() { return this; },
+    skip() { return this; },
+    limit() { return this; },
+    lean: async () => rows,
+  };
+
+  t.mock.method(User, "find", () => query);
+  t.mock.method(User, "countDocuments", async (filter) => {
+    if (filter.isDeleted === true || filter.isActive === false) return 0;
+    return rows.length;
+  });
+
+  cache.clear();
+  t.after(() => cache.clear());
+
+  const initial = await userService.getUsers();
+  assert.equal(initial.users.length, 0);
+
+  rows = [{ id: "USER-008", fullname: "Facebook Login User", isActive: true, isDeleted: false }];
+  const refreshed = await userService.getUsers();
+  assert.equal(refreshed.users.length, 1);
+  assert.equal(refreshed.users[0].id, "USER-008");
+});
+
 test("blog-service computes readTime and seo-service ships initial 12 page seeds", () => {
   assert.equal(computeReadTime("Short post body"), "1 min read");
   const longText = Array.from({ length: 450 }, () => "word").join(" ");
   assert.equal(computeReadTime(longText), "3 min read");
   assert.equal(SEO_SEED.length, 12);
   assert.equal(SEO_SEED[0].id, "SEO-001");
+});
+
+test("youtubeService uploads videos via resumable upload, refreshes 401 token, and maps youtubeSignupRequired away from 401", async (t) => {
+  let uploadAttempts = 0;
+  let refreshedCallbackToken = "";
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const u = String(url);
+    if (u.includes("uploadType=resumable")) {
+      uploadAttempts += 1;
+      if (uploadAttempts === 1) {
+        return new Response(
+          JSON.stringify({
+            error: { code: 401, message: "Invalid Credentials", errors: [{ reason: "authError" }] },
+          }),
+          { status: 401, headers: { "content-type": "application/json" } }
+        );
+      }
+      assert.equal(init?.headers?.Authorization, "Bearer yt_fresh_token");
+      return new Response("", {
+        status: 200,
+        headers: { location: "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=abc123" },
+      });
+    }
+    if (u === "https://oauth2.googleapis.com/token") {
+      return new Response(JSON.stringify({ access_token: "yt_fresh_token" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (u.includes("upload_id=abc123")) {
+      return new Response(JSON.stringify({ id: "ytVid999" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  });
+
+  const published = await youtubeService.publishVideoOrShort(
+    {
+      title: "Demo Short",
+      description: "Testing upload",
+      mediaUrl: "data:video/mp4;base64,AAAAIGZ0eXBpc29t",
+      isShort: true,
+    },
+    {
+      youtubeToken: "yt_stale_token",
+      youtubeRefreshToken: "yt_refresh_tok",
+      youtubeClientId: "yt_client_id",
+      youtubeClientSecret: "yt_client_secret",
+      onYoutubeTokenRefreshed: (tok) => {
+        refreshedCallbackToken = tok;
+      },
+    }
+  );
+
+  assert.equal(published.externalId, "ytVid999");
+  assert.equal(published.externalUrl, "https://www.youtube.com/shorts/ytVid999");
+  assert.equal(refreshedCallbackToken, "yt_fresh_token");
+
+  t.mock.method(globalThis, "fetch", async () => {
+    return new Response(
+      JSON.stringify({
+        error: {
+          code: 401,
+          message: "Unauthorized",
+          errors: [{ domain: "youtube.header", reason: "youtubeSignupRequired", message: "Unauthorized" }],
+        },
+      }),
+      { status: 401, headers: { "content-type": "application/json" } }
+    );
+  });
+
+  await assert.rejects(
+    () =>
+      youtubeService.publishVideoOrShort(
+        {
+          title: "No Channel Short",
+          mediaUrl: "data:video/mp4;base64,AAAAIGZ0eXBpc29t",
+          isShort: true,
+        },
+        {
+          youtubeToken: "yt_valid_token",
+          youtubeRefreshToken: "yt_refresh_tok",
+          youtubeClientId: "yt_client_id",
+          youtubeClientSecret: "yt_client_secret",
+        }
+      ),
+    (err) => err.statusCode === 400 && /does not have a YouTube channel yet/i.test(err.message)
+  );
 });

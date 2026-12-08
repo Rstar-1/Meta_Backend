@@ -104,7 +104,7 @@ export const ENV: Env = Object.freeze({
   GITHUB_FOLDER: optional("GITHUB_FOLDER") ?? "ashmita",
   META_APP_ID: optional("META_APP_ID"),
   META_APP_SECRET: optional("META_APP_SECRET"),
-  META_GRAPH_VERSION: optional("META_GRAPH_VERSION") ?? "v22.0",
+  META_GRAPH_VERSION: optional("META_GRAPH_VERSION") ?? "v27.0",
   META_CONFIG_ID: optional("META_CONFIG_ID"),
   FACEBOOK_CALLBACK_URL:
     optional("FACEBOOK_CALLBACK_URL") ??

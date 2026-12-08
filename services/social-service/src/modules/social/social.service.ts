@@ -3,6 +3,8 @@ import { ENV } from "../../../../../shared/config/env";
 import { HTTP_STATUS } from "../../../../../shared/constants";
 import { DOMAIN_EVENTS, eventBus } from "../../../../../shared/events";
 import {
+  Project,
+  SocialConnection,
   SocialPost,
   type SocialPostDocument,
   User,
@@ -50,6 +52,7 @@ export interface CredentialOverrides {
   facebookToken?: string;
   instagramToken?: string;
   projectId?: string;
+  connectionId?: string;
 }
 
 const cleanToken = (val?: string): string =>
@@ -101,20 +104,25 @@ export const resolveSocialCredentials = async (
   );
   const specs = projectCreds?.specs ?? {};
 
+  const usingEnvMetaApp = !(str(specs.META_APP_ID) || str(specs.FACEBOOK_APP_ID));
+  const rawConfigId = str(specs.META_CONFIG_ID) || (usingEnvMetaApp ? str(ENV.META_CONFIG_ID) : "");
+  const cleanConfigId = /^your_config_id$/i.test(rawConfigId) ? "" : rawConfigId.replace(/^META_CONFIG_ID=/i, "").trim();
+
   const creds: SocialCredentials = {
     youtubeToken: cleanToken(overrides.youtubeToken) || cleanToken(specs.YOUTUBE_ACCESS_TOKEN),
     youtubeRefreshToken: str(specs.YOUTUBE_REFRESH_TOKEN),
-    youtubeClientId: str(specs.YOUTUBE_CLIENT_ID),
-    youtubeClientSecret: str(specs.YOUTUBE_CLIENT_SECRET),
+    youtubeClientId: str(specs.YOUTUBE_CLIENT_ID) || str(process.env.YOUTUBE_CLIENT_ID),
+    youtubeClientSecret: str(specs.YOUTUBE_CLIENT_SECRET) || str(process.env.YOUTUBE_CLIENT_SECRET),
     youtubeRedirectUri:
       str(specs.YOUTUBE_REDIRECT_URI) || "http://localhost:5000/api/social/youtube/oauth/callback",
     youtubeChannelId: str(specs.YOUTUBE_CHANNEL_ID),
-    youtubeApiKey: str(specs.YOUTUBE_API_KEY),
+    youtubeApiKey: str(specs.YOUTUBE_API_KEY) || str(process.env.YOUTUBE_API_KEY),
     metaAppId: str(specs.META_APP_ID) || str(ENV.META_APP_ID),
     metaAppSecret: str(specs.META_APP_SECRET) || str(ENV.META_APP_SECRET),
     metaRedirectUri:
       str(specs.META_REDIRECT_URI) || "http://localhost:5000/api/social/facebook/oauth/callback",
-    metaGraphVersion: str(specs.META_GRAPH_VERSION) || str(ENV.META_GRAPH_VERSION) || "v22.0",
+    metaGraphVersion: str(specs.META_GRAPH_VERSION) || str(ENV.META_GRAPH_VERSION) || "v27.0",
+    metaConfigId: cleanConfigId || undefined,
     facebookPageId: str(specs.FACEBOOK_PAGE_ID),
     facebookToken:
       cleanToken(overrides.facebookToken) ||
@@ -128,6 +136,29 @@ export const resolveSocialCredentials = async (
     instagramRedirectUri:
       str(specs.INSTAGRAM_REDIRECT_URI) || "http://localhost:5000/api/social/instagram/oauth/callback",
   };
+
+  if (str(overrides.connectionId) && mongoose.connection.readyState === mongoose.ConnectionStates.connected) {
+    const conn = await SocialConnection.findOne({
+      ...identifierFilter(str(overrides.connectionId)),
+      isDeleted: false,
+      isActive: true,
+    })
+      .select("+accessToken +refreshToken")
+      .lean();
+    if (conn) {
+      if (conn.platform === "facebook") {
+        if (conn.externalAccountId) creds.facebookPageId = conn.externalAccountId;
+        if (conn.accessToken) creds.facebookToken = cleanToken(conn.accessToken);
+      } else if (conn.platform === "instagram") {
+        if (conn.externalAccountId) creds.instagramAccountId = conn.externalAccountId;
+        if (conn.accessToken) creds.instagramToken = cleanToken(conn.accessToken);
+      } else if (conn.platform === "youtube") {
+        if (conn.externalAccountId) creds.youtubeChannelId = conn.externalAccountId;
+        if (conn.accessToken) creds.youtubeToken = cleanToken(conn.accessToken);
+        if (conn.refreshToken) creds.youtubeRefreshToken = str(conn.refreshToken);
+      }
+    }
+  }
 
   return {
     creds,
@@ -162,31 +193,540 @@ export const getStatus = async (overrides: CredentialOverrides = {}) => {
   };
 };
 
-export const getOAuthUrl = async (platformRaw: string, overrides: CredentialOverrides = {}) => {
+export const getOAuthUrl = async (
+  platformRaw: string,
+  overrides: CredentialOverrides = {},
+  options: { redirectUri?: string; clientProfile?: string } = {}
+) => {
   const platform = validatePlatformParam(platformRaw);
-  const { creds } = await resolveSocialCredentials(overrides);
-  if (platform === "youtube") return { platform, url: youtubeService.getYoutubeOAuthUrl(creds) };
-  if (platform === "facebook") return { platform, url: facebookService.getFacebookOAuthUrl(creds) };
-  return { platform, url: instagramService.getInstagramOAuthUrl(creds) };
+  const { creds, project } = await resolveSocialCredentials(overrides);
+  const state = JSON.stringify({
+    platform,
+    projectId: project?.id || overrides.projectId || "",
+    clientProfile: options.clientProfile || "Workspace Default",
+  });
+  if (platform === "youtube") {
+    return { platform, url: youtubeService.getYoutubeOAuthUrl(creds, state, options.redirectUri) };
+  }
+  if (platform === "facebook") {
+    return { platform, url: facebookService.getFacebookOAuthUrl(creds, state, options.redirectUri) };
+  }
+  return { platform, url: instagramService.getInstagramOAuthUrl(creds, state, options.redirectUri) };
+};
+
+const upsertProjectSpecs = async (
+  projectId: string | undefined,
+  updates: Record<string, string>,
+  fallbackTitle: string
+): Promise<string> => {
+  if (mongoose.connection.readyState !== mongoose.ConnectionStates.connected) return str(projectId);
+  const cleanUpdates = Object.fromEntries(Object.entries(updates).filter(([, v]) => Boolean(str(v))));
+  if (Object.keys(cleanUpdates).length === 0) return str(projectId);
+
+  let doc = projectId
+    ? await Project.findOne({ type: "socialmedia", isDeleted: false, ...identifierFilter(projectId) })
+    : await Project.findOne({ type: "socialmedia", isActive: true, isDeleted: false }).sort({ createdAt: -1 });
+
+  if (!doc) {
+    doc = await Project.create({
+      title: fallbackTitle,
+      description: "Connected Social Media Channels",
+      type: "socialmedia",
+      specifications: Object.entries(cleanUpdates).map(([name, token]) => ({ name, token })),
+      isActive: true,
+    });
+    return doc.id;
+  }
+
+  const map = new Map<string, string>();
+  for (const item of doc.specifications) {
+    if (item.name && item.token) map.set(item.name.toUpperCase(), item.token);
+  }
+  for (const [k, v] of Object.entries(cleanUpdates)) {
+    map.set(k.toUpperCase(), v);
+  }
+  doc.set(
+    "specifications",
+    Array.from(map.entries()).map(([name, token]) => ({ name, token }))
+  );
+  doc.isActive = true;
+  await doc.save();
+  return doc.id;
+};
+
+const upsertConnectionRecord = async (input: {
+  platform: "facebook" | "instagram" | "youtube";
+  projectId?: string;
+  clientProfile?: string;
+  externalAccountId: string;
+  handle: string;
+  username?: string;
+  name: string;
+  displayName?: string;
+  avatar?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresAt?: Date | null;
+  modeLabel?: string;
+  stats?: Record<string, number>;
+}) => {
+  if (mongoose.connection.readyState !== mongoose.ConnectionStates.connected) return null;
+  const projectId = str(input.projectId);
+  const existing = await SocialConnection.findOne({
+    platform: input.platform,
+    externalAccountId: input.externalAccountId,
+    ...(projectId ? { projectId } : {}),
+  });
+
+  if (existing) {
+    existing.isDeleted = false;
+    existing.isActive = true;
+    existing.status = "connected";
+    if (projectId) existing.projectId = projectId;
+    if (input.clientProfile) existing.clientProfile = input.clientProfile;
+    if (input.handle) existing.handle = input.handle;
+    if (input.username !== undefined) existing.username = input.username;
+    if (input.name) existing.name = input.name;
+    if (input.displayName) existing.displayName = input.displayName;
+    if (input.avatar) existing.avatar = input.avatar;
+    if (input.accessToken) existing.accessToken = input.accessToken;
+    if (input.refreshToken) existing.refreshToken = input.refreshToken;
+    if (input.expiresAt !== undefined) existing.expiresAt = input.expiresAt;
+    if (input.modeLabel) existing.modeLabel = input.modeLabel;
+    if (input.stats) existing.set("stats", { ...(existing.stats || {}), ...input.stats });
+    await existing.save();
+    return SocialConnection.findById(existing._id).lean();
+  }
+
+  const created = await SocialConnection.create({
+    platform: input.platform,
+    projectId,
+    clientProfile: input.clientProfile || "Workspace Default",
+    externalAccountId: input.externalAccountId,
+    handle: input.handle,
+    username: input.username || input.handle.replace(/^@/, ""),
+    name: input.name,
+    displayName: input.displayName || input.name,
+    avatar: input.avatar || "",
+    accessToken: input.accessToken || "",
+    refreshToken: input.refreshToken || "",
+    expiresAt: input.expiresAt ?? null,
+    modeLabel: input.modeLabel || "Live OAuth",
+    stats: input.stats || {},
+    status: "connected",
+    isActive: true,
+  });
+  return SocialConnection.findById(created._id).lean();
+};
+
+const inflightOAuthExchanges = new Map<string, Promise<unknown>>();
+const recentOAuthExchanges = new Map<string, { value: unknown; expiresAt: number }>();
+
+const performExchangeOAuthCode = async (
+  platformRaw: string,
+  code: string,
+  redirectUri?: string,
+  overrides: CredentialOverrides = {},
+  clientProfile = "Workspace Default"
+) => {
+  const platform = validatePlatformParam(platformRaw);
+  if (!str(code)) throw AppError.badRequest("OAuth authorization code is required");
+  const { creds, project } = await resolveSocialCredentials(overrides);
+  const projectId = project?.id || overrides.projectId;
+
+  if (platform === "youtube") {
+    const tokenRes = await youtubeService.exchangeYoutubeCode(code, creds, redirectUri);
+    const channelRes = await youtubeService
+      .fetchVideos({ ...creds, youtubeToken: tokenRes.access_token }, 1)
+      .catch(() => ({ channel: null }));
+    const ch = channelRes.channel as {
+      id?: string;
+      snippet?: { title?: string; customUrl?: string; thumbnails?: { default?: { url?: string } } };
+      statistics?: { subscriberCount?: string; viewCount?: string; videoCount?: string };
+    } | null;
+
+    const channelId = str(ch?.id || creds.youtubeChannelId || "youtube-channel");
+    const savedProjectId = await upsertProjectSpecs(
+      projectId,
+      {
+        YOUTUBE_ACCESS_TOKEN: tokenRes.access_token,
+        ...(tokenRes.refresh_token ? { YOUTUBE_REFRESH_TOKEN: tokenRes.refresh_token } : {}),
+        ...(ch?.id ? { YOUTUBE_CHANNEL_ID: ch.id } : {}),
+      },
+      `YouTube - ${ch?.snippet?.title || "Channel"}`
+    );
+    const connection = await upsertConnectionRecord({
+      platform: "youtube",
+      projectId: savedProjectId,
+      clientProfile,
+      externalAccountId: channelId,
+      handle: ch?.snippet?.customUrl || `@${(ch?.snippet?.title || "youtube").replace(/\s+/g, "").toLowerCase()}`,
+      name: ch?.snippet?.title || "YouTube Channel",
+      displayName: ch?.snippet?.title || "YouTube Channel",
+      avatar: ch?.snippet?.thumbnails?.default?.url || "",
+      accessToken: tokenRes.access_token,
+      refreshToken: tokenRes.refresh_token || "",
+      expiresAt: tokenRes.expires_in ? new Date(Date.now() + tokenRes.expires_in * 1000) : null,
+      modeLabel: "Live OAuth",
+      stats: {
+        subscribers: Number(ch?.statistics?.subscriberCount || 0),
+        views: Number(ch?.statistics?.viewCount || 0),
+        videos: Number(ch?.statistics?.videoCount || 0),
+      },
+    });
+    return { platform, ...tokenRes, channel: ch, connection };
+  }
+
+  if (platform === "facebook") {
+    const fbRes = await facebookService.exchangeFacebookCode(code, creds, redirectUri);
+    const createdConnections = [];
+    let savedProjectId = projectId || "";
+    const firstPage = fbRes.pages[0];
+    if (firstPage?.id && firstPage?.access_token) {
+      savedProjectId = await upsertProjectSpecs(
+        projectId,
+        {
+          FACEBOOK_PAGE_ID: firstPage.id,
+          FACEBOOK_PAGE_ACCESS_TOKEN: firstPage.access_token,
+          META_ACCESS_TOKEN: fbRes.access_token,
+        },
+        `Facebook - ${firstPage.name}`
+      );
+    }
+    for (const p of fbRes.pages) {
+      const conn = await upsertConnectionRecord({
+        platform: "facebook",
+        projectId: savedProjectId,
+        clientProfile,
+        externalAccountId: p.id,
+        handle: p.name || p.id,
+        name: p.name || `Page ${p.id}`,
+        displayName: p.name || `Page ${p.id}`,
+        avatar: p.picture?.data?.url || "",
+        accessToken: p.access_token || fbRes.access_token,
+        modeLabel: "Live OAuth",
+        stats: {
+          followers: Number(p.followers_count || p.fan_count || 0),
+          likes: Number(p.fan_count || 0),
+        },
+      });
+      if (conn) createdConnections.push(conn);
+
+      if (p.instagram_business_account?.id) {
+        const ig = p.instagram_business_account;
+        savedProjectId = await upsertProjectSpecs(
+          savedProjectId || projectId,
+          {
+            INSTAGRAM_BUSINESS_ACCOUNT_ID: ig.id,
+            INSTAGRAM_ACCESS_TOKEN: p.access_token || fbRes.access_token,
+          },
+          `Instagram @${ig.username || ig.name || ig.id}`
+        );
+        await upsertConnectionRecord({
+          platform: "instagram",
+          projectId: savedProjectId,
+          clientProfile,
+          externalAccountId: ig.id,
+          handle: ig.username ? `@${ig.username}` : ig.name || ig.id,
+          username: ig.username || "",
+          name: ig.name || ig.username || ig.id,
+          displayName: ig.name || ig.username || "Instagram Account",
+          avatar: ig.profile_picture_url || "",
+          accessToken: p.access_token || fbRes.access_token,
+          modeLabel: "Live OAuth",
+        });
+      }
+    }
+    return { platform, ...fbRes, connection: createdConnections[0] || null, connections: createdConnections };
+  }
+
+  const igRes = await instagramService.exchangeInstagramCode(code, creds, redirectUri);
+  const igPage = igRes.accounts.find((a) => a.instagram_business_account?.id);
+  const ig = igPage?.instagram_business_account;
+  const igToken = str(igPage?.access_token) || igRes.access_token;
+  let connection = null;
+  if (ig?.id) {
+    const savedProjectId = await upsertProjectSpecs(
+      projectId,
+      {
+        INSTAGRAM_BUSINESS_ACCOUNT_ID: ig.id,
+        INSTAGRAM_ACCESS_TOKEN: igToken,
+        META_ACCESS_TOKEN: igRes.access_token,
+      },
+      `Instagram @${ig.username || ig.name || ig.id}`
+    );
+    connection = await upsertConnectionRecord({
+      platform: "instagram",
+      projectId: savedProjectId,
+      clientProfile,
+      externalAccountId: ig.id,
+      handle: ig.username ? `@${ig.username}` : ig.name || ig.id,
+      username: ig.username || "",
+      name: ig.name || ig.username || ig.id,
+      displayName: ig.name || ig.username || "Instagram Account",
+      avatar: ig.profile_picture_url || "",
+      accessToken: igToken,
+      modeLabel: "Live OAuth",
+    });
+  }
+  return { platform, ...igRes, connection };
 };
 
 export const exchangeOAuthCode = async (
   platformRaw: string,
   code: string,
   redirectUri?: string,
+  overrides: CredentialOverrides = {},
+  clientProfile = "Workspace Default"
+) => {
+  const cleanCode = str(code);
+  const key = `${validatePlatformParam(platformRaw)}:${cleanCode}`;
+  const cached = recentOAuthExchanges.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value as ReturnType<typeof performExchangeOAuthCode>;
+  }
+  const existing = inflightOAuthExchanges.get(key);
+  if (existing) {
+    return existing as ReturnType<typeof performExchangeOAuthCode>;
+  }
+
+  const job = performExchangeOAuthCode(platformRaw, cleanCode, redirectUri, overrides, clientProfile)
+    .then((result) => {
+      recentOAuthExchanges.set(key, { value: result, expiresAt: Date.now() + 60_000 });
+      inflightOAuthExchanges.delete(key);
+      return result;
+    })
+    .catch((err) => {
+      inflightOAuthExchanges.delete(key);
+      throw err;
+    });
+
+  inflightOAuthExchanges.set(key, job);
+  return job;
+};
+
+export const getConnections = async (
+  platformFilter?: string,
   overrides: CredentialOverrides = {}
 ) => {
-  const platform = validatePlatformParam(platformRaw);
-  if (!str(code)) throw AppError.badRequest("OAuth authorization code is required");
-  const { creds } = await resolveSocialCredentials(overrides);
+  const { creds, project } = await resolveSocialCredentials(overrides);
+  const projectId = project?.id || str(overrides.projectId);
+  const filterPlatform = str(platformFilter).toLowerCase();
 
-  if (platform === "youtube") {
-    return { platform, ...(await youtubeService.exchangeYoutubeCode(code, creds, redirectUri)) };
+  if (mongoose.connection.readyState === mongoose.ConnectionStates.connected) {
+    if (creds.facebookPageId && creds.facebookToken) {
+      const existsFb = await SocialConnection.exists({
+        platform: "facebook",
+        externalAccountId: creds.facebookPageId,
+        isDeleted: false,
+      });
+      if (!existsFb) {
+        const fbInfo = await facebookService
+          .fetchInsights(creds)
+          .catch(() => ({ page: { id: creds.facebookPageId, name: project?.title || "Facebook Page" }, postsCount: 0 }));
+        const pg = fbInfo.page as { id?: string; name?: string; fan_count?: number; followers_count?: number };
+        await upsertConnectionRecord({
+          platform: "facebook",
+          projectId,
+          externalAccountId: creds.facebookPageId,
+          handle: pg?.name || creds.facebookPageId,
+          name: pg?.name || "Facebook Page",
+          displayName: pg?.name || "Facebook Page",
+          accessToken: creds.facebookToken,
+          modeLabel: "Project Credentials",
+          stats: {
+            followers: Number(pg?.followers_count || pg?.fan_count || 0),
+            likes: Number(pg?.fan_count || 0),
+            posts: Number((fbInfo as { postsCount?: number }).postsCount || 0),
+          },
+        });
+      }
+    }
+
+    if (creds.instagramAccountId && creds.instagramToken) {
+      const existsIg = await SocialConnection.exists({
+        platform: "instagram",
+        externalAccountId: creds.instagramAccountId,
+        isDeleted: false,
+      });
+      if (!existsIg) {
+        const igInfo = await instagramService
+          .fetchInsights(creds)
+          .catch(() => ({ account: { id: creds.instagramAccountId, username: project?.title }, mediaCount: 0 }));
+        const acc = igInfo.account as {
+          id?: string;
+          username?: string;
+          name?: string;
+          followers_count?: number;
+          media_count?: number;
+          profile_picture_url?: string;
+        };
+        await upsertConnectionRecord({
+          platform: "instagram",
+          projectId,
+          externalAccountId: creds.instagramAccountId,
+          handle: acc?.username ? `@${acc.username}` : acc?.name || creds.instagramAccountId,
+          username: acc?.username || "",
+          name: acc?.name || acc?.username || "Instagram Account",
+          displayName: acc?.name || acc?.username || "Instagram Account",
+          avatar: acc?.profile_picture_url || "",
+          accessToken: creds.instagramToken,
+          modeLabel: "Project Credentials",
+          stats: {
+            followers: Number(acc?.followers_count || 0),
+            mediaCount: Number(acc?.media_count || (igInfo as { mediaCount?: number }).mediaCount || 0),
+          },
+        });
+      }
+    }
+
+    if (creds.youtubeToken || (creds.youtubeRefreshToken && creds.youtubeClientId && creds.youtubeClientSecret) || (creds.youtubeApiKey && creds.youtubeChannelId)) {
+      const ytLookupId = creds.youtubeChannelId || `yt-${projectId || "default"}`;
+      const existsYt = await SocialConnection.exists({
+        platform: "youtube",
+        isDeleted: false,
+        ...(projectId ? { projectId } : { externalAccountId: ytLookupId }),
+      });
+      if (!existsYt) {
+        const ytInfo = await youtubeService
+          .fetchVideos(creds, 1)
+          .catch(() => ({ channel: { id: ytLookupId, snippet: { title: "YouTube Channel" } } }));
+        const ch = ytInfo.channel as {
+          id?: string;
+          snippet?: { title?: string; customUrl?: string; thumbnails?: { default?: { url?: string } } };
+          statistics?: { subscriberCount?: string; viewCount?: string; videoCount?: string };
+        } | null;
+        const resolvedId = str(ch?.id || ytLookupId);
+        await upsertConnectionRecord({
+          platform: "youtube",
+          projectId,
+          externalAccountId: resolvedId,
+          handle: ch?.snippet?.customUrl || ch?.snippet?.title || resolvedId,
+          name: ch?.snippet?.title || "YouTube Channel",
+          displayName: ch?.snippet?.title || "YouTube Channel",
+          avatar: ch?.snippet?.thumbnails?.default?.url || "",
+          accessToken: creds.youtubeToken || "",
+          refreshToken: creds.youtubeRefreshToken || "",
+          modeLabel: "Project Credentials",
+          stats: {
+            subscribers: Number(ch?.statistics?.subscriberCount || 0),
+            views: Number(ch?.statistics?.viewCount || 0),
+            videos: Number(ch?.statistics?.videoCount || 0),
+          },
+        });
+      }
+    }
+
+    const queryFilter: Filter = {
+      isDeleted: false,
+      ...(projectId ? { $or: [{ projectId }, { projectId: "" }] } : {}),
+      ...(filterPlatform && filterPlatform !== "all" ? { platform: filterPlatform } : {}),
+    };
+    const connections = await SocialConnection.find(queryFilter).sort({ createdAt: -1 }).lean();
+    return { connections };
   }
-  if (platform === "facebook") {
-    return { platform, ...(await facebookService.exchangeFacebookCode(code, creds, redirectUri)) };
+
+  return { connections: [] };
+};
+
+export const disconnectConnection = async (identifier: string) => {
+  const conn = await SocialConnection.findOne({ ...identifierFilter(identifier), isDeleted: false });
+  if (!conn) throw AppError.notFound("Social connection not found");
+  conn.isDeleted = true;
+  conn.isActive = false;
+  await conn.save();
+  return { deleted: true, id: conn.id };
+};
+
+export const generateAiContent = async (body: {
+  platform?: string;
+  contentType?: string;
+  prompt?: string;
+  tone?: string;
+}) => {
+  const platform = str(body.platform).toLowerCase() || "facebook";
+  const contentType = str(body.contentType).toLowerCase() || "post";
+  const prompt = str(body.prompt);
+  const tone = str(body.tone) || "Professional & Crisp";
+  if (!prompt) throw AppError.badRequest("Prompt is required to generate content");
+
+  const cleanTopic = prompt.replace(/\s+/g, " ").trim();
+  const title = cleanTopic.length > 64 ? `${cleanTopic.slice(0, 61)}...` : cleanTopic;
+  const caption =
+    platform === "youtube"
+      ? `${cleanTopic}\n\nWatch till the end for practical highlights and takeaways. Drop your thoughts in the comments!`
+      : `${cleanTopic}\n\nCrafted in a ${tone.toLowerCase()} voice for ${platform} (${contentType}). Save & share if this helps!`;
+  const keywords = cleanTopic
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, "")
+    .split(/\s+/)
+    .filter((w) => w.length > 3)
+    .slice(0, 4)
+    .map((w) => `#${w}`);
+  const hashtags = Array.from(new Set([`#${platform}`, `#${contentType}`, ...keywords]));
+
+  return { title, caption, hashtags };
+};
+
+const CREDENTIAL_FIELD_MAP: Record<string, string> = {
+  youtubeClientId: "YOUTUBE_CLIENT_ID",
+  youtubeClientSecret: "YOUTUBE_CLIENT_SECRET",
+  youtubeRedirectUri: "YOUTUBE_REDIRECT_URI",
+  youtubeApiKey: "YOUTUBE_API_KEY",
+  youtubeChannelId: "YOUTUBE_CHANNEL_ID",
+  youtubeAccessToken: "YOUTUBE_ACCESS_TOKEN",
+  youtubeRefreshToken: "YOUTUBE_REFRESH_TOKEN",
+  metaAppId: "META_APP_ID",
+  metaAppSecret: "META_APP_SECRET",
+  metaConfigId: "META_CONFIG_ID",
+  metaGraphVersion: "META_GRAPH_VERSION",
+  facebookPageId: "FACEBOOK_PAGE_ID",
+  facebookPageAccessToken: "FACEBOOK_PAGE_ACCESS_TOKEN",
+  instagramBusinessAccountId: "INSTAGRAM_BUSINESS_ACCOUNT_ID",
+  instagramAccessToken: "INSTAGRAM_ACCESS_TOKEN",
+};
+
+export const saveCredentials = async (
+  body: Record<string, string | undefined>,
+  overrides: CredentialOverrides = {}
+) => {
+  const targetProjectId = str(body.projectId || overrides.projectId) || undefined;
+  const updates: Record<string, string> = {};
+
+  for (const [inputKey, val] of Object.entries(body)) {
+    if (inputKey === "projectId" || inputKey === "platform") continue;
+    const cleanVal = str(val);
+    if (!cleanVal) continue;
+    const mapped = CREDENTIAL_FIELD_MAP[inputKey];
+    if (mapped) {
+      updates[mapped] = cleanVal;
+    } else if (/^[A-Z][A-Z0-9_]+$/.test(inputKey)) {
+      updates[inputKey] = cleanVal;
+    }
   }
-  return { platform, ...(await instagramService.exchangeInstagramCode(code, creds, redirectUri)) };
+
+  if (Object.keys(updates).length === 0) {
+    throw AppError.badRequest("Provide at least one OAuth credential field to save");
+  }
+
+  const savedProjectId = await upsertProjectSpecs(
+    targetProjectId,
+    updates,
+    "Social Media OAuth Workspace"
+  );
+  cache.invalidate("social_posts");
+
+  const nextOverrides = { ...overrides, projectId: savedProjectId || targetProjectId };
+  const [status, connectionsRes] = await Promise.all([
+    getStatus(nextOverrides),
+    getConnections("all", nextOverrides).catch(() => ({ connections: [] })),
+  ]);
+
+  return {
+    savedProjectId: savedProjectId || targetProjectId,
+    ...status,
+    connections: connectionsRes.connections,
+  };
 };
 
 const safeSection = async <T>(fn: () => Promise<T>, fallback: T) => {
@@ -287,10 +827,11 @@ export const getAnalytics = async (query: SocialAnalyticsQuery = {}, overrides: 
 };
 
 export const getOverview = async (overrides: CredentialOverrides = {}) => {
-  const [status, feed, analytics, queueStats] = await Promise.all([
+  const [status, feed, analytics, connectionsRes, queueStats] = await Promise.all([
     getStatus(overrides),
     getFeed("all", overrides),
     getAnalytics({}, overrides),
+    getConnections("all", overrides).catch(() => ({ connections: [] })),
     mongoose.connection.readyState === mongoose.ConnectionStates.connected
       ? Promise.all([
           SocialPost.countDocuments({ isDeleted: false }),
@@ -314,6 +855,7 @@ export const getOverview = async (overrides: CredentialOverrides = {}) => {
     project: status.project,
     platforms: status.platforms,
     oauthReady: status.oauthReady,
+    connections: connectionsRes.connections,
     summary: {
       totalQueue: totalPosts,
       pendingApprovalCount,
@@ -404,12 +946,13 @@ export const createSocialPost = async (
   const publishNow = toBool(body.publishNow);
   const scheduledDate = body.scheduledAt ? new Date(body.scheduledAt) : null;
 
-  const isAutoApproved = !requireApproval && publishNow;
+  const isDraft = str(body.status).toLowerCase() === "draft";
+  const isAutoApproved = !isDraft && !requireApproval && publishNow;
   const initialApproval = isAutoApproved ? "approved" : "pending";
-  const initialStatus = isAutoApproved
+  const initialStatus = isDraft
+    ? "draft"
+    : isAutoApproved
     ? "publishing"
-    : scheduledDate
-    ? "pending_approval"
     : "pending_approval";
 
   const post = await SocialPost.create({
@@ -422,6 +965,8 @@ export const createSocialPost = async (
     privacyStatus: (str(body.privacyStatus).toLowerCase() || "public") as "public" | "unlisted" | "private",
     tags: parseList(body.tags),
     projectId: str(body.projectId || overrides.projectId),
+    connectionId: str(body.connectionId || overrides.connectionId),
+    clientProfile: str(body.clientProfile),
     requireApproval,
     approvalStatus: initialApproval,
     status: initialStatus,
@@ -440,7 +985,10 @@ export const createSocialPost = async (
   });
 
   if (isAutoApproved) {
-    return publishSocialPost(post.id, overrides);
+    return publishSocialPost(post.id, {
+      ...overrides,
+      connectionId: overrides.connectionId || str(body.connectionId) || undefined,
+    });
   }
 
   await post.populate("createdBy", CREATOR_POPULATE);
@@ -567,6 +1115,7 @@ export const publishSocialPost = async (
   const { creds } = await resolveSocialCredentials({
     ...overrides,
     projectId: overrides.projectId || post.projectId || undefined,
+    connectionId: overrides.connectionId || post.connectionId || undefined,
   });
 
   post.status = "publishing";

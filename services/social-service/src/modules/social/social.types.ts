@@ -14,10 +14,12 @@ export interface SocialCredentials {
   youtubeRedirectUri?: string;
   youtubeChannelId?: string;
   youtubeApiKey?: string;
+  onYoutubeTokenRefreshed?: (accessToken: string) => Promise<void> | void;
   metaAppId?: string;
   metaAppSecret?: string;
   metaRedirectUri?: string;
   metaGraphVersion?: string;
+  metaConfigId?: string;
   facebookPageId?: string;
   facebookToken?: string;
   instagramAccountId?: string;
@@ -65,6 +67,9 @@ export interface CreateSocialPostBody {
   privacyStatus?: "public" | "unlisted" | "private" | string;
   tags?: string[] | string;
   projectId?: string;
+  connectionId?: string;
+  clientProfile?: string;
+  status?: SocialPostStatus | string;
   scheduledAt?: string | Date | null;
   requireApproval?: boolean | string;
   publishNow?: boolean | string;
@@ -97,6 +102,37 @@ export interface SocialAnalyticsQuery {
 
 export interface OAuthExchangeBody {
   code?: string;
+  state?: string;
   redirectUri?: string;
   projectId?: string;
+  clientProfile?: string;
+}
+
+export interface GenerateSocialAiBody {
+  platform?: SocialPlatform | string;
+  contentType?: SocialContentType | string;
+  prompt?: string;
+  tone?: string;
+  projectId?: string;
+}
+
+export interface SaveSocialCredentialsBody {
+  projectId?: string;
+  platform?: SocialPlatform | string;
+  youtubeClientId?: string;
+  youtubeClientSecret?: string;
+  youtubeRedirectUri?: string;
+  youtubeApiKey?: string;
+  youtubeChannelId?: string;
+  youtubeAccessToken?: string;
+  youtubeRefreshToken?: string;
+  metaAppId?: string;
+  metaAppSecret?: string;
+  metaConfigId?: string;
+  metaGraphVersion?: string;
+  facebookPageId?: string;
+  facebookPageAccessToken?: string;
+  instagramBusinessAccountId?: string;
+  instagramAccessToken?: string;
+  [key: string]: string | undefined;
 }

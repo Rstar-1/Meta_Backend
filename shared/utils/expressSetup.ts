@@ -14,9 +14,9 @@ export const configureApp = (app: Express): void => {
   app.use(requestIdMiddleware);
   app.use(securityMiddleware);
   app.use(cors(corsOptions));
-  app.use(express.json({ limit: "25mb" }));
-  app.use(express.urlencoded({ extended: true, limit: "25mb" }));
-  app.use(express.text({ type: "text/plain", limit: "25mb" }));
+  app.use(express.json({ limit: "50mb" }));
+  app.use(express.urlencoded({ extended: true, limit: "50mb" }));
+  app.use(express.text({ type: "text/plain", limit: "50mb" }));
   app.use(resolveBase64Images);
   app.use(morgan("dev"));
   app.use(morgan("combined", { stream: accessLogStream }));

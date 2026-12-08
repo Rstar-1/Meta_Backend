@@ -12,6 +12,7 @@ export const SOCIAL_CONTENT_TYPES = [
   "image",
   "reel",
   "carousel",
+  "story",
 ] as const;
 export type SocialContentType = (typeof SOCIAL_CONTENT_TYPES)[number];
 
@@ -71,6 +72,8 @@ const socialPostSchema = new Schema(
     },
     tags: { type: [String], default: [] },
     projectId: { type: String, default: "", trim: true },
+    connectionId: { type: String, default: "", trim: true },
+    clientProfile: { type: String, default: "", trim: true },
     requireApproval: { type: Boolean, default: true },
     approvalStatus: {
       type: String,

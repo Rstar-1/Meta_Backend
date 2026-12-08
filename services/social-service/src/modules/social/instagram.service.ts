@@ -27,7 +27,18 @@ const emptyMetrics = (): SocialMetricsSummary => ({
   engagement: 0,
 });
 
-const graphVersion = (creds: SocialCredentials): string => str(creds.metaGraphVersion) || "v22.0";
+const graphVersion = (creds: SocialCredentials): string => str(creds.metaGraphVersion) || "v27.0";
+
+const buildFormBody = (body?: Record<string, unknown>): URLSearchParams | undefined => {
+  if (!body) return undefined;
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(body)) {
+    if (v !== undefined && v !== null && v !== "") {
+      params.set(k, String(v));
+    }
+  }
+  return params;
+};
 
 const igRequest = async <T = unknown>(
   path: string,
@@ -42,13 +53,14 @@ const igRequest = async <T = unknown>(
     }
   }
 
+  const formBody = buildFormBody(options.body);
   const res = await fetch(url.toString(), {
     method: options.method ?? "GET",
     headers: {
       Accept: "application/json",
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(formBody ? { "Content-Type": "application/x-www-form-urlencoded" } : {}),
     },
-    ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+    ...(formBody ? { body: formBody.toString() } : {}),
     signal: AbortSignal.timeout(20000),
   });
 
@@ -69,15 +81,19 @@ const igRequest = async <T = unknown>(
     };
     const msg = errObj.error?.message || errObj.message || `Instagram Graph API error (${res.status})`;
     logger.error(`[INSTAGRAM API ERROR] ${path} -> ${res.status}: ${msg}`);
-    throw new AppError(msg, res.status);
+    throw new AppError(msg, res.status === 401 ? 502 : res.status);
   }
 
   return parsed as T;
 };
 
-export const getInstagramOAuthUrl = (creds: SocialCredentials, state = "instagram"): string => {
+export const getInstagramOAuthUrl = (
+  creds: SocialCredentials,
+  state = "instagram",
+  redirectUriOverride?: string
+): string => {
   const appId = str(creds.metaAppId);
-  const redirectUri = str(creds.instagramRedirectUri || creds.metaRedirectUri);
+  const redirectUri = str(redirectUriOverride || creds.instagramRedirectUri || creds.metaRedirectUri);
   if (!appId || !redirectUri) {
     throw AppError.badRequest("META_APP_ID and INSTAGRAM_REDIRECT_URI are required for Instagram OAuth");
   }
@@ -86,6 +102,7 @@ export const getInstagramOAuthUrl = (creds: SocialCredentials, state = "instagra
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("scope", IG_SCOPES);
   url.searchParams.set("response_type", "code");
+  url.searchParams.set("display", "popup");
   url.searchParams.set("state", state);
   return url.toString();
 };
@@ -102,7 +119,7 @@ export const exchangeInstagramCode = async (
     throw AppError.badRequest("META_APP_ID, META_APP_SECRET, and INSTAGRAM_REDIRECT_URI are required");
   }
 
-  const tokenData = await igRequest<{ access_token: string; expires_in?: number }>("/oauth/access_token", creds, {
+  const shortData = await igRequest<{ access_token: string; expires_in?: number }>("/oauth/access_token", creds, {
     query: {
       client_id: appId,
       client_secret: appSecret,
@@ -111,16 +128,34 @@ export const exchangeInstagramCode = async (
     },
   });
 
+  let tokenData = shortData;
+  try {
+    const longData = await igRequest<{ access_token?: string; expires_in?: number }>("/oauth/access_token", creds, {
+      query: {
+        grant_type: "fb_exchange_token",
+        client_id: appId,
+        client_secret: appSecret,
+        fb_exchange_token: shortData.access_token,
+      },
+    });
+    if (str(longData.access_token)) {
+      tokenData = { ...shortData, ...longData, access_token: str(longData.access_token) };
+    }
+  } catch {
+    /* keep short-lived token if long-lived exchange is unavailable */
+  }
+
   let accounts: Array<{
     id: string;
     name?: string;
-    instagram_business_account?: { id: string; username?: string; name?: string };
+    access_token?: string;
+    instagram_business_account?: { id: string; username?: string; name?: string; profile_picture_url?: string };
   }> = [];
   try {
     const res = await igRequest<{ data?: typeof accounts }>("/me/accounts", creds, {
       query: {
         access_token: tokenData.access_token,
-        fields: "id,name,instagram_business_account{id,username,name}",
+        fields: "id,name,access_token,instagram_business_account{id,username,name,profile_picture_url}",
       },
     });
     accounts = Array.isArray(res.data) ? res.data : [];
@@ -131,14 +166,38 @@ export const exchangeInstagramCode = async (
   return { ...tokenData, accounts };
 };
 
+const assertPublicMediaUrl = (rawUrl: string): void => {
+  const clean = str(rawUrl);
+  if (/^(blob:|data:)/i.test(clean)) {
+    throw AppError.badRequest("Instagram requires a public image/video URL (blob: and base64 URLs are not supported)");
+  }
+  try {
+    const parsed = new URL(clean);
+    if (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") {
+      throw AppError.badRequest("Instagram cannot fetch media from localhost; use a public HTTPS image/video URL");
+    }
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw AppError.badRequest("Instagram mediaUrl must be a valid public URL");
+  }
+};
+
 const waitForContainer = async (containerId: string, token: string, creds: SocialCredentials): Promise<void> => {
-  for (let i = 0; i < 6; i++) {
-    const status = await igRequest<{ status_code?: string }>(`/${encodeURIComponent(containerId)}`, creds, {
-      query: { access_token: token, fields: "status_code" },
-    });
-    if (status.status_code === "FINISHED") return;
+  for (let i = 0; i < 8; i++) {
+    const status = await igRequest<{ status_code?: string; status?: string }>(
+      `/${encodeURIComponent(containerId)}`,
+      creds,
+      { query: { access_token: token, fields: "status_code,status" } }
+    ).catch(() => ({ status_code: undefined, status: undefined }));
+
+    if (!status.status_code || status.status_code === "FINISHED" || status.status_code === "PUBLISHED") {
+      return;
+    }
     if (status.status_code === "ERROR" || status.status_code === "EXPIRED") {
-      throw new AppError(`Instagram media container failed (${status.status_code})`, HTTP_STATUS.BAD_REQUEST);
+      throw new AppError(
+        `Instagram media container failed (${status.status || status.status_code})`,
+        HTTP_STATUS.BAD_REQUEST
+      );
     }
     await new Promise((r) => setTimeout(r, 1500));
   }
@@ -170,9 +229,11 @@ export const publishMedia = async (input: InstagramPublishInput, creds: SocialCr
     ? [str(input.mediaUrl)]
     : [];
 
-  if (items.length === 0) {
+  const primaryMedia = items[0];
+  if (!primaryMedia) {
     throw AppError.badRequest("At least one public mediaUrl is required to publish on Instagram");
   }
+  items.forEach(assertPublicMediaUrl);
 
   let creationId = "";
   if (type === "carousel" || items.length > 1) {
@@ -187,6 +248,7 @@ export const publishMedia = async (input: InstagramPublishInput, creds: SocialCr
           access_token: token,
         },
       });
+      await waitForContainer(child.id, token, creds);
       childIds.push(child.id);
     }
 
@@ -199,7 +261,20 @@ export const publishMedia = async (input: InstagramPublishInput, creds: SocialCr
         access_token: token,
       },
     });
+    await waitForContainer(parent.id, token, creds);
     creationId = parent.id;
+  } else if (type === "story") {
+    const isVideo = /\.(mp4|mov|webm)(\?|$)/i.test(primaryMedia);
+    const container = await igRequest<{ id: string }>(`/${encodeURIComponent(igUserId)}/media`, creds, {
+      method: "POST",
+      body: {
+        media_type: "STORIES",
+        ...(isVideo ? { video_url: primaryMedia } : { image_url: primaryMedia }),
+        access_token: token,
+      },
+    });
+    await waitForContainer(container.id, token, creds);
+    creationId = container.id;
   } else if (type === "reel" || type === "video") {
     const container = await igRequest<{ id: string }>(`/${encodeURIComponent(igUserId)}/media`, creds, {
       method: "POST",
@@ -222,6 +297,7 @@ export const publishMedia = async (input: InstagramPublishInput, creds: SocialCr
         access_token: token,
       },
     });
+    await waitForContainer(container.id, token, creds);
     creationId = container.id;
   }
 
@@ -315,6 +391,7 @@ interface IgProfileResponse {
 interface IgInsightsRes {
   data?: Array<{
     name: string;
+    total_value?: { value?: number };
     values?: Array<{ value?: number; end_time?: string }>;
   }>;
 }
@@ -346,25 +423,51 @@ export const fetchInsights = async (creds: SocialCredentials) => {
     return acc;
   }, emptyMetrics());
 
-  let insightsNotice = "";
+  const notices: string[] = [];
+  const readMetricVal = (metric: NonNullable<IgInsightsRes["data"]>[number]): number => {
+    if (typeof metric.total_value?.value === "number") return metric.total_value.value;
+    const latest = metric.values?.[metric.values.length - 1]?.value;
+    return typeof latest === "number" ? latest : 0;
+  };
+
   try {
-    const ins = await igRequest<IgInsightsRes>(`/${encodeURIComponent(igUserId)}/insights`, creds, {
+    const reachRes = await igRequest<IgInsightsRes>(`/${encodeURIComponent(igUserId)}/insights`, creds, {
       query: {
         access_token: token,
-        metric: "reach,impressions,profile_views,accounts_engaged",
+        metric: "reach",
         period: "day",
       },
     });
-    for (const metric of ins.data ?? []) {
-      const latest = metric.values?.[metric.values.length - 1]?.value;
-      const numVal = typeof latest === "number" ? latest : 0;
+    for (const metric of reachRes.data ?? []) {
+      const numVal = readMetricVal(metric);
       if (metric.name === "reach") metrics.reach = Math.max(metrics.reach, numVal);
       if (metric.name === "impressions") metrics.impressions = Math.max(metrics.impressions, numVal);
-      if (metric.name === "profile_views") metrics.views = Math.max(metrics.views, numVal);
-      if (metric.name === "accounts_engaged") metrics.engagement = Math.max(metrics.engagement, numVal);
     }
   } catch (err) {
-    insightsNotice = err instanceof Error ? err.message : "Account insights unavailable for token scope";
+    notices.push(err instanceof Error ? err.message : "Reach insight unavailable");
+  }
+
+  try {
+    const totalsRes = await igRequest<IgInsightsRes>(`/${encodeURIComponent(igUserId)}/insights`, creds, {
+      query: {
+        access_token: token,
+        metric: "views,total_interactions",
+        metric_type: "total_value",
+        period: "day",
+      },
+    });
+    for (const metric of totalsRes.data ?? []) {
+      const numVal = readMetricVal(metric);
+      if (metric.name === "views") {
+        metrics.views = Math.max(metrics.views, numVal);
+        metrics.impressions = Math.max(metrics.impressions, numVal);
+      }
+      if (metric.name === "total_interactions") {
+        metrics.engagement = Math.max(metrics.engagement, numVal);
+      }
+    }
+  } catch (err) {
+    notices.push(err instanceof Error ? err.message : "Views/interactions insight unavailable");
   }
 
   return {
@@ -373,6 +476,6 @@ export const fetchInsights = async (creds: SocialCredentials) => {
     account: profile,
     metrics,
     mediaCount: media.length,
-    insightsNotice: insightsNotice || undefined,
+    insightsNotice: notices.length ? notices.join(" | ") : undefined,
   };
 };

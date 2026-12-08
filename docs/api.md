@@ -23,6 +23,8 @@ Gateway Base URL: `http://localhost:5000`
 - `POST /api/auth/verify-forgot-otp` — Verify password reset OTP
 - `POST /api/auth/verify-forgot-password-otp` — Alias for verifying password reset OTP
 - `POST /api/auth/reset-password` — Reset or update password
+- `GET /api/auth/oauth/:provider/url?redirectUri=...` — Generate a Facebook or Instagram OAuth URL
+- `GET|POST /api/auth/oauth/:provider/callback` — Complete OAuth login, create or update the auth-service user, and issue a JWT
 
 ## Users (`/api/users` -> `user-service:8003`)
 - `GET /api/users/profile` — Current user profile

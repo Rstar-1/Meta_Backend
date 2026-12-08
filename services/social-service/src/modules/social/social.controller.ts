@@ -5,7 +5,9 @@ import { str, successResponse, toBool } from "../../../../../shared/utils";
 import type {
   ApproveSocialPostBody,
   CreateSocialPostBody,
+  GenerateSocialAiBody,
   OAuthExchangeBody,
+  SaveSocialCredentialsBody,
   SocialAnalyticsQuery,
   SocialPostListQuery,
 } from "./social.types";
@@ -66,19 +68,37 @@ export const getAnalytics: ApiHandler<EmptyParams, never, SocialAnalyticsQuery> 
 
 export const getOAuthUrl: ApiHandler<PlatformParams> = async (req, res, next) => {
   try {
-    const data = await service.getOAuthUrl(req.params.platform, readOverrides(req));
+    const q = (req.query ?? {}) as Record<string, unknown>;
+    const data = await service.getOAuthUrl(req.params.platform, readOverrides(req), {
+      redirectUri: typeof q.redirectUri === "string" ? q.redirectUri : undefined,
+      clientProfile: typeof q.clientProfile === "string" ? q.clientProfile : undefined,
+    });
     successResponse(res, data, "OAuth URL generated");
   } catch (error) {
     next(error);
   }
 };
 
-export const oauthCallback: ApiHandler<PlatformParams> = async (req, res, next) => {
+export const oauthCallback: ApiHandler<PlatformParams, OAuthExchangeBody> = async (req, res, next) => {
   try {
+    const isGet = req.method === "GET";
     const q = (req.query ?? {}) as Record<string, unknown>;
-    const code = str(q.code);
-    const data = await service.exchangeOAuthCode(req.params.platform, code, undefined, readOverrides(req));
-    successResponse(res, data, "OAuth token exchanged");
+    const body = (req.body ?? {}) as OAuthExchangeBody;
+    const code = str(isGet ? q.code : body.code);
+    const redirectUri = str(isGet ? q.redirectUri : body.redirectUri) || undefined;
+    const clientProfile = str(body.clientProfile) || "Workspace Default";
+    const overrides = readOverrides(req);
+    if (body.projectId && !overrides.projectId) {
+      overrides.projectId = body.projectId;
+    }
+    const data = await service.exchangeOAuthCode(
+      req.params.platform,
+      code,
+      redirectUri,
+      overrides,
+      clientProfile
+    );
+    successResponse(res, data, "OAuth connected successfully");
   } catch (error) {
     next(error);
   }
@@ -86,13 +106,54 @@ export const oauthCallback: ApiHandler<PlatformParams> = async (req, res, next) 
 
 export const oauthExchange: ApiHandler<PlatformParams, OAuthExchangeBody> = async (req, res, next) => {
   try {
+    const overrides = readOverrides(req);
+    if (req.body?.projectId && !overrides.projectId) {
+      overrides.projectId = req.body.projectId;
+    }
     const data = await service.exchangeOAuthCode(
       req.params.platform,
       str(req.body?.code),
       req.body?.redirectUri,
-      readOverrides(req)
+      overrides,
+      req.body?.clientProfile || "Workspace Default"
     );
     successResponse(res, data, "OAuth code exchanged");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getConnections: ApiHandler<EmptyParams, never, { platform?: string }> = async (req, res, next) => {
+  try {
+    const data = await service.getConnections(req.query.platform, readOverrides(req));
+    successResponse(res, data, "Social connections fetched");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const disconnectConnection: ApiHandler<IdParams> = async (req, res, next) => {
+  try {
+    const data = await service.disconnectConnection(req.params.id);
+    successResponse(res, data, "Social connection disconnected");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const generateAiContent: ApiHandler<EmptyParams, GenerateSocialAiBody> = async (req, res, next) => {
+  try {
+    const data = await service.generateAiContent(req.body ?? {});
+    successResponse(res, data, "AI social content generated");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const saveCredentials: ApiHandler<EmptyParams, SaveSocialCredentialsBody> = async (req, res, next) => {
+  try {
+    const data = await service.saveCredentials(req.body ?? {}, readOverrides(req));
+    successResponse(res, data, "Social OAuth credentials saved");
   } catch (error) {
     next(error);
   }
