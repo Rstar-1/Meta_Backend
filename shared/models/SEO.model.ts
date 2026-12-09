@@ -1,5 +1,5 @@
 import { Schema, model, type InferSchemaType } from "mongoose";
-import { applySequentialId, withVirtuals } from "../utils/helpers";
+import { aliasVirtual, applySequentialId, withVirtuals } from "../utils/helpers";
 
 export const SEO_TYPES = ["website", "article", "product", "business"] as const;
 export type SeoType = (typeof SEO_TYPES)[number];
@@ -28,10 +28,12 @@ const seoSchema = new Schema(
     isActive: { type: Boolean, default: true },
     isDeleted: { type: Boolean, default: false },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    vendorBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   withVirtuals
 );
 
+aliasVirtual(seoSchema, "VendorBy", "vendorBy");
 applySequentialId(seoSchema, "SEO", "seos");
 
 seoSchema.pre("validate", function () {

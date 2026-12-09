@@ -22,6 +22,7 @@ import {
   readBulkIds,
   readPagination,
   resolveUserObjectId,
+  resolveVendorField,
   searchFilter,
   str,
   toBool,
@@ -34,6 +35,7 @@ const CACHE_NS = "blogs";
 const POPULATE = [
   { path: "categoryId", select: "id categoryName count" },
   { path: "createdBy", select: CREATOR_POPULATE },
+  { path: "vendorBy", select: CREATOR_POPULATE },
   { path: "reviews.createdBy", select: CREATOR_POPULATE },
 ];
 
@@ -75,6 +77,7 @@ export const createBlog = async (data: BlogBody, createdBy?: string) => {
   if (id && (await Blog.exists({ id }))) throw AppError.conflict(`Blog with ID ${id} already exists`);
 
   const creatorId = await resolveUserObjectId(createdBy);
+  const vendorById = await resolveVendorField(data);
   const blog = await Blog.create({
     ...(id ? { id } : {}),
     categoryId,
@@ -88,6 +91,7 @@ export const createBlog = async (data: BlogBody, createdBy?: string) => {
     specifications: parseList<SpecificationInput>(data.specifications),
     isActive: data.isActive !== undefined ? toBool(data.isActive) : true,
     createdBy: creatorId ?? null,
+    vendorBy: vendorById ?? null,
   });
 
   await changeCategoryCount(categoryId, 1);
@@ -160,6 +164,8 @@ export const updateBlog = async (identifier: string, data: BlogBody) => {
     }
   }
 
+  const vendorById = await resolveVendorField(data);
+  if (vendorById !== undefined) blog.vendorBy = vendorById;
   if (data.isActive !== undefined) blog.isActive = toBool(data.isActive);
   if (data.isDeleted !== undefined) {
     const willDelete = toBool(data.isDeleted);

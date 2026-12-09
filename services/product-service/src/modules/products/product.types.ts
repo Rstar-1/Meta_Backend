@@ -24,6 +24,8 @@ export interface ProductBody {
   reviews?: ReviewInput[] | string;
   isActive?: boolean | string;
   isDeleted?: boolean | string;
+  vendorBy?: string | unknown;
+  VendorBy?: string | unknown;
 }
 
 export interface ProductListQuery extends ListQuery {

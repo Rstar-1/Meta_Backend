@@ -11,6 +11,8 @@ export interface CategoryBody {
   count?: number | string;
   isActive?: boolean | string;
   isDeleted?: boolean | string;
+  vendorBy?: string | unknown;
+  VendorBy?: string | unknown;
 }
 
 export type CategoryListQuery = ListQuery;

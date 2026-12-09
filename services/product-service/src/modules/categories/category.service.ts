@@ -14,6 +14,7 @@ import {
   readBulkIds,
   readPagination,
   resolveUserObjectId,
+  resolveVendorField,
   searchFilter,
   str,
   toBool,
@@ -22,6 +23,10 @@ import {
 import type { CategoryBody, CategoryListQuery } from "./category.types";
 
 const CACHE_NS = "product-categories";
+const POPULATE = [
+  { path: "createdBy", select: CREATOR_POPULATE },
+  { path: "vendorBy", select: CREATOR_POPULATE },
+];
 const categoryName = (data: CategoryBody) => str(data.categoryName || data.name);
 
 const findCategory = async (identifier: string) => {
@@ -44,6 +49,7 @@ export const createCategory = async (data: CategoryBody, createdBy?: string) => 
   const name = categoryName(data);
   if (!name) throw AppError.badRequest("Category name is required");
 
+  const vendorById = await resolveVendorField(data);
   const existing = await ProductCategory.findOne({ categoryName: exactCi(name) });
   if (existing) {
     if (!existing.isDeleted) throw AppError.conflict(`Category "${name}" already exists`);
@@ -52,11 +58,12 @@ export const createCategory = async (data: CategoryBody, createdBy?: string) => 
     if (data.description !== undefined) existing.description = str(data.description);
     if (data.image !== undefined) existing.image = data.image;
     if (data.iconName !== undefined) existing.iconName = str(data.iconName);
+    if (vendorById !== undefined) existing.vendorBy = vendorById;
     await existing.save();
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.CATEGORY_CREATED, { entityId: existing.id });
     logger.info(`CATEGORY_RESTORED_AND_UPDATED: ${existing.categoryName} (${existing.id})`);
-    return existing;
+    return existing.populate(POPULATE);
   }
 
   const id = str(data.id);
@@ -76,12 +83,13 @@ export const createCategory = async (data: CategoryBody, createdBy?: string) => 
     count: Math.max(0, toNumber(data.count)),
     isActive: data.isActive !== undefined ? toBool(data.isActive) : true,
     createdBy: creatorId ?? null,
+    vendorBy: vendorById ?? null,
   });
 
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.CATEGORY_CREATED, { entityId: category.id });
   logger.info(`CATEGORY_CREATED: ${category.categoryName} (${category.id})`);
-  return category.populate("createdBy", CREATOR_POPULATE);
+  return category.populate(POPULATE);
 };
 
 export const getCategories = async (query: CategoryListQuery = {}) => {
@@ -96,7 +104,7 @@ export const getCategories = async (query: CategoryListQuery = {}) => {
   const paging = readPagination(query, 10, false);
   const countMap = await productCountsByCategory();
 
-  const base = ProductCategory.find(filter).populate("createdBy", CREATOR_POPULATE).sort({ createdAt: -1 });
+  const base = ProductCategory.find(filter).populate(POPULATE).sort({ createdAt: -1 });
   const [categories, total] = await Promise.all([
     (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
     paging.isPaginated ? ProductCategory.countDocuments(filter) : Promise.resolve(0),
@@ -110,7 +118,7 @@ export const getCategories = async (query: CategoryListQuery = {}) => {
 
 export const getCategoryById = async (identifier: string) => {
   const category = await findCategory(identifier);
-  await category.populate("createdBy", CREATOR_POPULATE);
+  await category.populate(POPULATE);
   const count = await Product.countDocuments({ categoryId: category._id, isDeleted: false });
   return { ...category.toObject(), count };
 };
@@ -140,6 +148,8 @@ export const updateCategory = async (identifier: string, data: CategoryBody) => 
   if (data.image !== undefined) category.image = data.image;
   if (data.iconName !== undefined) category.iconName = str(data.iconName);
   if (data.count !== undefined) category.count = Math.max(0, toNumber(data.count));
+  const vendorById = await resolveVendorField(data);
+  if (vendorById !== undefined) category.vendorBy = vendorById;
   if (data.isActive !== undefined) category.isActive = toBool(data.isActive);
   if (data.isDeleted !== undefined) category.isDeleted = toBool(data.isDeleted);
 
@@ -148,7 +158,7 @@ export const updateCategory = async (identifier: string, data: CategoryBody) => 
   cache.invalidate("products");
   eventBus.publish(DOMAIN_EVENTS.CATEGORY_UPDATED, { entityId: category.id });
   logger.info(`CATEGORY_UPDATED: ${category.categoryName} (${category.id})`);
-  return category.populate("createdBy", CREATOR_POPULATE);
+  return category.populate(POPULATE);
 };
 
 export const deleteCategory = async (identifier: string) => {

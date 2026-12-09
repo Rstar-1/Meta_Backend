@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { roles } from "../constants";
 import { Role, type RoleDocument } from "../models/Role.model";
 import { User, type UserDocument } from "../models/User.model";
@@ -77,6 +78,18 @@ export const userWithRole = (user: UserDocument, roleDoc: RoleDocument | null) =
 
 export const ROLE_POPULATE = "id rolename permissions pages";
 export const CREATOR_POPULATE = "id fullname email mobile image role";
+
+export const resolveVendorField = async (
+  data?: object | null
+): Promise<mongoose.Types.ObjectId | null | undefined> => {
+  if (!data || typeof data !== "object") return undefined;
+  const obj = data as Record<string, unknown>;
+  const raw = obj.vendorBy !== undefined ? obj.vendorBy : obj.VendorBy;
+  if (raw === undefined) return undefined;
+  if (!raw) return null;
+  const resolved = await resolveUserObjectId(raw);
+  return resolved ? new mongoose.Types.ObjectId(resolved) : null;
+};
 
 export const resolveUserObjectId = async (identifier: unknown): Promise<string | undefined> => {
   if (!identifier) return undefined;

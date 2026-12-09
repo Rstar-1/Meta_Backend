@@ -22,6 +22,7 @@ import {
   readBulkIds,
   readPagination,
   resolveUserObjectId,
+  resolveVendorField,
   searchFilter,
   str,
   toBool,
@@ -36,6 +37,7 @@ const CACHE_NS = "products";
 const POPULATE = [
   { path: "categoryId", select: "id categoryName count" },
   { path: "createdBy", select: CREATOR_POPULATE },
+  { path: "vendorBy", select: CREATOR_POPULATE },
   { path: "reviews.createdBy", select: CREATOR_POPULATE },
 ];
 
@@ -82,6 +84,7 @@ export const createProduct = async (data: ProductBody, createdBy?: string) => {
   if (id && (await Product.exists({ id }))) throw AppError.conflict(`Product with ID ${id} already exists`);
 
   const creatorId = await resolveUserObjectId(createdBy);
+  const vendorById = await resolveVendorField(data);
   const product = await Product.create({
     ...(id ? { id } : {}),
     productName,
@@ -103,6 +106,7 @@ export const createProduct = async (data: ProductBody, createdBy?: string) => {
     reviews: parseList<ReviewInput>(data.reviews).map((r) => toReview(r, creatorId ?? null)),
     isActive: data.isActive !== undefined ? toBool(data.isActive) : true,
     createdBy: creatorId ?? null,
+    vendorBy: vendorById ?? null,
   });
 
   await changeCategoryCount(categoryId, 1);
@@ -191,6 +195,8 @@ export const updateProduct = async (identifier: string, data: ProductBody) => {
     }
   }
 
+  const vendorById = await resolveVendorField(data);
+  if (vendorById !== undefined) product.vendorBy = vendorById;
   if (data.isActive !== undefined) product.isActive = toBool(data.isActive);
   if (data.isDeleted !== undefined) {
     const willDelete = toBool(data.isDeleted);

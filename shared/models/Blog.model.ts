@@ -18,11 +18,13 @@ const blogSchema = new Schema(
     isActive: { type: Boolean, default: true },
     isDeleted: { type: Boolean, default: false },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    vendorBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   withVirtuals
 );
 
 aliasVirtual(blogSchema, "name", "blogName");
+aliasVirtual(blogSchema, "VendorBy", "vendorBy");
 aliasVirtual(blogSchema, "title", "blogName");
 applySequentialId(blogSchema, "BLOG", "blogs");
 

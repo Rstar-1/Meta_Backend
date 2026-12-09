@@ -15,6 +15,8 @@ export interface SeoBody {
   breadcrumbs?: BreadcrumbInput[] | string;
   isActive?: boolean | string;
   isDeleted?: boolean | string;
+  vendorBy?: string | unknown;
+  VendorBy?: string | unknown;
 }
 
 export interface SeoListQuery extends ListQuery {

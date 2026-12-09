@@ -15,6 +15,7 @@ import {
   readBulkIds,
   readPagination,
   resolveUserObjectId,
+  resolveVendorField,
   searchFilter,
   str,
   toBool,
@@ -25,6 +26,10 @@ import type { SeoBody, SeoListQuery } from "./seo.types";
 import { validateSeoType } from "./seo.validation";
 
 const CACHE_NS = "seo";
+const POPULATE = [
+  { path: "createdBy", select: CREATOR_POPULATE },
+  { path: "vendorBy", select: CREATOR_POPULATE },
+];
 
 const parseBreadcrumbs = (value: unknown): BreadcrumbInput[] =>
   parseList<BreadcrumbInput>(value).filter((b) => b && typeof b === "object" && b.label && b.path);
@@ -71,6 +76,7 @@ export const createSeo = async (data: SeoBody, createdBy?: string) => {
   if (!name) throw AppError.badRequest("Page name is required");
   if (!path) throw AppError.badRequest("URL path is required");
 
+  const vendorById = await resolveVendorField(data);
   const existing = await SEO.findOne({ $or: [{ name }, { path }] });
   if (existing) {
     if (!existing.isDeleted) throw AppError.conflict(`SEO config for "${name}" or path "${path}" already exists`);
@@ -83,11 +89,12 @@ export const createSeo = async (data: SeoBody, createdBy?: string) => {
     if (data.type !== undefined) existing.type = validateSeoType(data.type);
     if (data.noindex !== undefined) existing.noindex = toBool(data.noindex);
     if (data.breadcrumbs !== undefined) existing.set("breadcrumbs", parseBreadcrumbs(data.breadcrumbs));
+    if (vendorById !== undefined) existing.vendorBy = vendorById;
     await existing.save();
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.SEO_CREATED, { entityId: existing.id });
     logger.info(`SEO_RESTORED_AND_UPDATED: ${existing.name} (${existing.id})`);
-    return existing;
+    return existing.populate(POPULATE);
   }
 
   const id = str(data.id);
@@ -108,11 +115,12 @@ export const createSeo = async (data: SeoBody, createdBy?: string) => {
     breadcrumbs: parseBreadcrumbs(data.breadcrumbs),
     isActive: data.isActive !== undefined ? toBool(data.isActive) : true,
     createdBy: creatorId ?? null,
+    vendorBy: vendorById ?? null,
   });
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.SEO_CREATED, { entityId: seo.id });
   logger.info(`SEO_CREATED: ${seo.name} (${seo.id})`);
-  return seo;
+  return seo.populate(POPULATE);
 };
 
 export const getSeoList = async (query: SeoListQuery = {}) => {
@@ -127,7 +135,7 @@ export const getSeoList = async (query: SeoListQuery = {}) => {
   if (query.type) filter.type = str(query.type).toLowerCase();
 
   const paging = readPagination(query, 20, false);
-  const base = SEO.find(filter).populate("createdBy", CREATOR_POPULATE).sort({ createdAt: 1 });
+  const base = SEO.find(filter).populate(POPULATE).sort({ createdAt: 1 });
   const [seos, total] = await Promise.all([
     (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
     paging.isPaginated ? SEO.countDocuments(filter) : Promise.resolve(0),
@@ -139,7 +147,7 @@ export const getSeoList = async (query: SeoListQuery = {}) => {
 };
 
 export const getSeoById = async (identifier: string) =>
-  (await findSeo(identifier)).populate("createdBy", CREATOR_POPULATE);
+  (await findSeo(identifier)).populate(POPULATE);
 
 export const getSeoByPage = async (pageName: string) => {
   const clean = str(pageName);
@@ -147,7 +155,7 @@ export const getSeoByPage = async (pageName: string) => {
   const seo = await SEO.findOne({
     $or: [{ name: exactCi(clean) }, { page: exactCi(clean) }, { id: clean }],
     isDeleted: false,
-  }).populate("createdBy", CREATOR_POPULATE);
+  }).populate(POPULATE);
   if (!seo) throw AppError.notFound(`SEO configuration for page "${clean}" not found`);
   return seo;
 };
@@ -155,7 +163,7 @@ export const getSeoByPage = async (pageName: string) => {
 export const getSeoByPath = async (urlPath: unknown) => {
   const clean = str(urlPath);
   if (!clean) throw AppError.badRequest("URL path is required");
-  const seo = await SEO.findOne({ path: clean, isDeleted: false }).populate("createdBy", CREATOR_POPULATE);
+  const seo = await SEO.findOne({ path: clean, isDeleted: false }).populate(POPULATE);
   if (!seo) throw AppError.notFound(`SEO configuration for path "${clean}" not found`);
   return seo;
 };
@@ -180,6 +188,8 @@ export const updateSeo = async (identifier: string, data: SeoBody) => {
   if (data.type !== undefined) seo.type = validateSeoType(data.type);
   if (data.noindex !== undefined) seo.noindex = toBool(data.noindex);
   if (data.breadcrumbs !== undefined) seo.set("breadcrumbs", parseBreadcrumbs(data.breadcrumbs));
+  const vendorById = await resolveVendorField(data);
+  if (vendorById !== undefined) seo.vendorBy = vendorById;
   if (data.isActive !== undefined) seo.isActive = toBool(data.isActive);
   if (data.isDeleted !== undefined) seo.isDeleted = toBool(data.isDeleted);
 
@@ -187,7 +197,7 @@ export const updateSeo = async (identifier: string, data: SeoBody) => {
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.SEO_UPDATED, { entityId: seo.id });
   logger.info(`SEO_UPDATED: ${seo.name} (${seo.id})`);
-  return seo;
+  return seo.populate(POPULATE);
 };
 
 export const deleteSeo = async (identifier: string, permanent: boolean) => {

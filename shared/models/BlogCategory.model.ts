@@ -9,11 +9,13 @@ const blogCategorySchema = new Schema(
     isActive: { type: Boolean, default: true },
     isDeleted: { type: Boolean, default: false },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    vendorBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   withVirtuals
 );
 
 aliasVirtual(blogCategorySchema, "name", "categoryName");
+aliasVirtual(blogCategorySchema, "VendorBy", "vendorBy");
 applySequentialId(blogCategorySchema, "BCAT", "blogcategories");
 
 export const BlogCategory = model("BlogCategory", blogCategorySchema, "blogcategories");

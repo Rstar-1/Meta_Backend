@@ -14,6 +14,7 @@ import {
   readBulkIds,
   readPagination,
   resolveUserObjectId,
+  resolveVendorField,
   searchFilter,
   str,
   toBool,
@@ -22,6 +23,10 @@ import {
 import type { BlogCategoryBody, BlogCategoryListQuery } from "./blogCategory.types";
 
 const CACHE_NS = "blog-categories";
+const POPULATE = [
+  { path: "createdBy", select: CREATOR_POPULATE },
+  { path: "vendorBy", select: CREATOR_POPULATE },
+];
 const categoryName = (data: BlogCategoryBody) => str(data.categoryName || data.name);
 
 const findCategory = async (identifier: string) => {
@@ -44,17 +49,19 @@ export const createBlogCategory = async (data: BlogCategoryBody, createdBy?: str
   const name = categoryName(data);
   if (!name) throw AppError.badRequest("Category name is required");
 
+  const vendorById = await resolveVendorField(data);
   const existing = await BlogCategory.findOne({ categoryName: exactCi(name) });
   if (existing) {
     if (!existing.isDeleted) throw AppError.conflict(`Category "${name}" already exists`);
     existing.isDeleted = false;
     existing.isActive = data.isActive !== undefined ? toBool(data.isActive) : true;
     if (data.count !== undefined) existing.count = Math.max(0, toNumber(data.count));
+    if (vendorById !== undefined) existing.vendorBy = vendorById;
     await existing.save();
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.BLOG_CATEGORY_CREATED, { entityId: existing.id });
     logger.info(`BLOG_CATEGORY_RESTORED_AND_UPDATED: ${existing.categoryName} (${existing.id})`);
-    return existing;
+    return existing.populate(POPULATE);
   }
 
   const id = str(data.id);
@@ -69,12 +76,13 @@ export const createBlogCategory = async (data: BlogCategoryBody, createdBy?: str
     count: Math.max(0, toNumber(data.count)),
     isActive: data.isActive !== undefined ? toBool(data.isActive) : true,
     createdBy: creatorId ?? null,
+    vendorBy: vendorById ?? null,
   });
 
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.BLOG_CATEGORY_CREATED, { entityId: category.id });
   logger.info(`BLOG_CATEGORY_CREATED: ${category.categoryName} (${category.id})`);
-  return category.populate("createdBy", CREATOR_POPULATE);
+  return category.populate(POPULATE);
 };
 
 export const getBlogCategories = async (query: BlogCategoryListQuery = {}) => {
@@ -86,7 +94,7 @@ export const getBlogCategories = async (query: BlogCategoryListQuery = {}) => {
   const paging = readPagination(query, 10, false);
   const countMap = await blogCountsByCategory();
 
-  const base = BlogCategory.find(filter).populate("createdBy", CREATOR_POPULATE).sort({ createdAt: -1 });
+  const base = BlogCategory.find(filter).populate(POPULATE).sort({ createdAt: -1 });
   const [categories, total] = await Promise.all([
     (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
     paging.isPaginated ? BlogCategory.countDocuments(filter) : Promise.resolve(0),
@@ -100,7 +108,7 @@ export const getBlogCategories = async (query: BlogCategoryListQuery = {}) => {
 
 export const getBlogCategoryById = async (identifier: string) => {
   const category = await findCategory(identifier);
-  await category.populate("createdBy", CREATOR_POPULATE);
+  await category.populate(POPULATE);
   const count = await Blog.countDocuments({ categoryId: category._id, isDeleted: false });
   return { ...category.toObject(), count };
 };
@@ -124,6 +132,8 @@ export const updateBlogCategory = async (identifier: string, data: BlogCategoryB
     category.id = newId;
   }
 
+  const vendorById = await resolveVendorField(data);
+  if (vendorById !== undefined) category.vendorBy = vendorById;
   if (data.count !== undefined) category.count = Math.max(0, toNumber(data.count));
   if (data.isActive !== undefined) category.isActive = toBool(data.isActive);
   if (data.isDeleted !== undefined) category.isDeleted = toBool(data.isDeleted);
@@ -133,7 +143,7 @@ export const updateBlogCategory = async (identifier: string, data: BlogCategoryB
   cache.invalidate("blogs");
   eventBus.publish(DOMAIN_EVENTS.BLOG_CATEGORY_UPDATED, { entityId: category.id });
   logger.info(`BLOG_CATEGORY_UPDATED: ${category.categoryName} (${category.id})`);
-  return category.populate("createdBy", CREATOR_POPULATE);
+  return category.populate(POPULATE);
 };
 
 export const deleteBlogCategory = async (identifier: string) => {

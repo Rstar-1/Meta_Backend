@@ -18,6 +18,8 @@ export interface BlogBody {
   reviews?: ReviewInput[] | string;
   isActive?: boolean | string;
   isDeleted?: boolean | string;
+  vendorBy?: string | unknown;
+  VendorBy?: string | unknown;
 }
 
 export interface BlogListQuery extends ListQuery {

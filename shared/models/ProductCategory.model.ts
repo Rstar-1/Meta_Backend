@@ -13,11 +13,13 @@ const productCategorySchema = new Schema(
     isActive: { type: Boolean, default: true },
     isDeleted: { type: Boolean, default: false },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    vendorBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   withVirtuals
 );
 
 aliasVirtual(productCategorySchema, "name", "categoryName");
+aliasVirtual(productCategorySchema, "VendorBy", "vendorBy");
 applySequentialId(productCategorySchema, "PCAT", "categories");
 
 /** Stored in the `categories` collection. */
