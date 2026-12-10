@@ -23,6 +23,7 @@
     "location:start": "node dist/services/location-service/server.js",
     "notification:start": "node dist/services/notification-service/server.js",
     "scheduler:start": "node dist/services/scheduler-service/server.js",
+    "hr:start": "node dist/services/hr-service/server.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs"
   },

@@ -79,17 +79,22 @@ export const userWithRole = (user: UserDocument, roleDoc: RoleDocument | null) =
 export const ROLE_POPULATE = "id rolename permissions pages";
 export const CREATOR_POPULATE = "id fullname email mobile image role";
 
-export const resolveVendorField = async (
-  data?: object | null
+const resolveAssignedField = async (
+  data: object | null | undefined,
+  keys: readonly string[]
 ): Promise<mongoose.Types.ObjectId | null | undefined> => {
   if (!data || typeof data !== "object") return undefined;
   const obj = data as Record<string, unknown>;
-  const raw = obj.vendorBy !== undefined ? obj.vendorBy : obj.VendorBy;
-  if (raw === undefined) return undefined;
+  const matchedKey = keys.find((k) => obj[k] !== undefined);
+  if (!matchedKey) return undefined;
+  const raw = obj[matchedKey];
   if (!raw) return null;
   const resolved = await resolveUserObjectId(raw);
   return resolved ? new mongoose.Types.ObjectId(resolved) : null;
 };
+
+export const resolveVendorField = (data?: object | null) => resolveAssignedField(data, ["vendorBy", "VendorBy"]);
+export const resolveHrField = (data?: object | null) => resolveAssignedField(data, ["hrBy", "HrBy"]);
 
 export const resolveUserObjectId = async (identifier: unknown): Promise<string | undefined> => {
   if (!identifier) return undefined;

@@ -4,6 +4,7 @@ import {
   blogProxy,
   githubProxy,
   hostingerProxy,
+  hrProxy,
   leadsProxy,
   locationProxy,
   notificationProxy,
@@ -38,5 +39,8 @@ router.use("/api/seo", seoProxy);
 router.use("/api/locations", locationProxy);
 router.use("/api/notifications", notificationProxy);
 router.use("/api/schedules", schedulerProxy);
+router.use("/api/companies", hrProxy);
+router.use("/api/employees", hrProxy);
+router.use("/api/hr", hrProxy);
 
 export default router;

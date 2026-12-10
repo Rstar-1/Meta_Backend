@@ -17,11 +17,13 @@ const locationSchema = new Schema(
     isDeleted: { type: Boolean, default: false },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     vendorBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    hrBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   withVirtuals
 );
 
 aliasVirtual(locationSchema, "VendorBy", "vendorBy");
+aliasVirtual(locationSchema, "HrBy", "hrBy");
 aliasVirtual(locationSchema, "name", "title");
 applySequentialId(locationSchema, "LOC", "locations");
 

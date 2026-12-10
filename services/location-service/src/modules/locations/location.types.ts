@@ -16,6 +16,8 @@ export interface LocationBody {
   createdBy?: string | unknown;
   vendorBy?: string | unknown;
   VendorBy?: string | unknown;
+  hrBy?: string | unknown;
+  HrBy?: string | unknown;
 }
 
 export interface LocationListQuery extends ListQuery {

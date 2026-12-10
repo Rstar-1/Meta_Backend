@@ -24,4 +24,5 @@ export const GATEWAY_ENV = Object.freeze({
   LOCATION_SERVICE_URL: process.env.LOCATION_SERVICE_URL || `http://localhost:${toPort("LOCATION_SERVICE_PORT", 8013)}`,
   NOTIFICATION_SERVICE_URL: process.env.NOTIFICATION_SERVICE_URL || `http://localhost:${toPort("NOTIFICATION_SERVICE_PORT", 8014)}`,
   SCHEDULER_SERVICE_URL: process.env.SCHEDULER_SERVICE_URL || `http://localhost:${toPort("SCHEDULER_SERVICE_PORT", 8015)}`,
+  HR_SERVICE_URL: process.env.HR_SERVICE_URL || `http://localhost:${toPort("HR_SERVICE_PORT", 8016)}`,
 });

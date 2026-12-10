@@ -13,6 +13,7 @@ import {
   pagedResult,
   readBulkIds,
   readPagination,
+  resolveHrField,
   resolveUserObjectId,
   resolveVendorField,
   searchFilter,
@@ -26,6 +27,7 @@ const CACHE_NS = "locations";
 const POPULATE = [
   { path: "createdBy", select: CREATOR_POPULATE },
   { path: "vendorBy", select: CREATOR_POPULATE },
+  { path: "hrBy", select: CREATOR_POPULATE },
 ];
 
 const INITIAL_LOCATION_SEED = [
@@ -67,6 +69,7 @@ export const createLocation = async (data: LocationBody, authUserId?: string) =>
   const city = str(data.city) || "Paris";
   const creatorId = await resolveUserObjectId(str(data.createdBy) || authUserId);
   const vendorById = await resolveVendorField(data);
+  const hrById = await resolveHrField(data);
 
   const location = await Location.create({
     ...(str(data.id) ? { id: str(data.id) } : {}),
@@ -83,6 +86,7 @@ export const createLocation = async (data: LocationBody, authUserId?: string) =>
     isDeleted: data.isDeleted !== undefined ? toBool(data.isDeleted) : false,
     createdBy: creatorId ?? null,
     vendorBy: vendorById ?? null,
+    hrBy: hrById ?? null,
   });
 
   cache.invalidate(CACHE_NS);
@@ -131,6 +135,8 @@ export const updateLocation = async (identifier: string, data: LocationBody) => 
   if (data.image !== undefined) location.image = str(data.image);
   const vendorById = await resolveVendorField(data);
   if (vendorById !== undefined) location.vendorBy = vendorById;
+  const hrById = await resolveHrField(data);
+  if (hrById !== undefined) location.hrBy = hrById;
   if (data.isActive !== undefined) location.isActive = toBool(data.isActive);
   if (data.isDeleted !== undefined) location.isDeleted = toBool(data.isDeleted);
 
