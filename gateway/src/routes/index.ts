@@ -10,6 +10,7 @@ import {
   productProxy,
   projectProxy,
   roleProxy,
+  schedulerProxy,
   seoProxy,
   socialProxy,
   userProxy,
@@ -36,5 +37,6 @@ router.use("/api/product-categories", productProxy);
 router.use("/api/seo", seoProxy);
 router.use("/api/locations", locationProxy);
 router.use("/api/notifications", notificationProxy);
+router.use("/api/schedules", schedulerProxy);
 
 export default router;

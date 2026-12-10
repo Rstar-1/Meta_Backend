@@ -14,4 +14,5 @@ export const SERVICES = {
   seo: { name: "seo-service", url: GATEWAY_ENV.SEO_SERVICE_URL, port: 8012 },
   location: { name: "location-service", url: GATEWAY_ENV.LOCATION_SERVICE_URL, port: 8013 },
   notification: { name: "notification-service", url: GATEWAY_ENV.NOTIFICATION_SERVICE_URL, port: 8014 },
+  scheduler: { name: "scheduler-service", url: GATEWAY_ENV.SCHEDULER_SERVICE_URL, port: 8015 },
 } as const;

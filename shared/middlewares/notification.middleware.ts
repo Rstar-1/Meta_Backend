@@ -30,6 +30,7 @@ const ENTITY_ROUTES: readonly EntityRouteMeta[] = [
   { prefix: "/api/social", entityType: "SocialPost", label: "Social Post", servicePath: "/api/social" },
   { prefix: "/api/hostinger", entityType: "Hostinger", label: "Hostinger", servicePath: "/api/hostinger" },
   { prefix: "/api/github", entityType: "GitHub", label: "GitHub", servicePath: "/api/github" },
+  { prefix: "/api/schedules", entityType: "Schedule", label: "Schedule", servicePath: "/api/schedules" },
 ];
 
 const APPROVABLE_ENTITIES = new Set(["Product", "ProductCategory", "Blog", "BlogCategory", "SEO"]);

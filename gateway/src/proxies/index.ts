@@ -11,3 +11,4 @@ export * from "./product.proxy";
 export * from "./seo.proxy";
 export * from "./location.proxy";
 export * from "./notification.proxy";
+export * from "./scheduler.proxy";

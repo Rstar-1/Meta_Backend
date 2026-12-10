@@ -1,0 +1,274 @@
+import mongoose from "mongoose";
+import { ENV } from "../../../../../shared/config/env";
+import { SCHEDULE_PRIORITIES, Schedule } from "../../../../../shared/models";
+import type { AuthUser } from "../../../../../shared/types/express";
+import {
+  AppError,
+  baseListFilter,
+  bulkFilter,
+  exactCi,
+  generateToken,
+  identifierFilter,
+  isPermanent,
+  logger,
+  pagedResult,
+  readBulkIds,
+  readPagination,
+  resolveUserObjectId,
+  searchFilter,
+  str,
+  toBool,
+  type Filter,
+} from "../../../../../shared/utils";
+
+const CATEGORY_TARGETS: Record<string, { url: string; path: string }> = {
+  products: { url: ENV.PRODUCT_SERVICE_URL, path: "/api/products" },
+  product: { url: ENV.PRODUCT_SERVICE_URL, path: "/api/products" },
+  "products category": { url: ENV.PRODUCT_SERVICE_URL, path: "/api/product-categories" },
+  "product category": { url: ENV.PRODUCT_SERVICE_URL, path: "/api/product-categories" },
+  blog: { url: ENV.BLOG_SERVICE_URL, path: "/api/blogs" },
+  blogs: { url: ENV.BLOG_SERVICE_URL, path: "/api/blogs" },
+  "blog category": { url: ENV.BLOG_SERVICE_URL, path: "/api/blog-categories" },
+  "blogs category": { url: ENV.BLOG_SERVICE_URL, path: "/api/blog-categories" },
+  seo: { url: ENV.SEO_SERVICE_URL, path: "/api/seo" },
+  leads: { url: ENV.LEADS_SERVICE_URL, path: "/api/leads" },
+  lead: { url: ENV.LEADS_SERVICE_URL, path: "/api/leads" },
+};
+
+let workerRunning = false;
+
+const normalizePriority = (val: unknown): (typeof SCHEDULE_PRIORITIES)[number] => {
+  const low = str(val).toLowerCase();
+  return (SCHEDULE_PRIORITIES as readonly string[]).includes(low)
+    ? (low as (typeof SCHEDULE_PRIORITIES)[number])
+    : "medium";
+};
+
+const parseScheduledDate = (val: unknown): Date => {
+  const d = val ? new Date(String(val)) : new Date();
+  if (Number.isNaN(d.getTime())) throw AppError.badRequest("Valid scheduledAt date & time is required");
+  return d;
+};
+
+const executePublish = async (doc: InstanceType<typeof Schedule>) => {
+  const target = CATEGORY_TARGETS[doc.category.toLowerCase().trim()];
+  if (!target) {
+    doc.publishStatus = "Published";
+    doc.publishedAt = doc.publishedAt || new Date();
+    doc.publishError = "";
+    await doc.save();
+    return doc;
+  }
+
+  const actorId = doc.createdBy ? String(doc.createdBy) : "6b0137ed6c60bbb7f740d4c4";
+  const serviceToken = generateToken(
+    {
+      id: actorId,
+      role: doc.actorRole || doc.role.toLowerCase() || "vendor",
+      permissions: ["*"],
+    },
+    ENV.JWT_SECRET,
+    "5m"
+  );
+
+  const rawPayload = doc.payload && typeof doc.payload === "object" ? (doc.payload as Record<string, unknown>) : {};
+  const postBody: Record<string, unknown> = {
+    ...rawPayload,
+    ...(doc.createdBy ? { createdBy: String(doc.createdBy) } : {}),
+  };
+
+  try {
+    const res = await fetch(`${target.url}${target.path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${serviceToken}`,
+      },
+      body: JSON.stringify(postBody),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const json = (await res.json().catch(() => ({}))) as { message?: string; data?: { _id?: unknown; id?: unknown } };
+    if (!res.ok) {
+      doc.publishStatus = "Failed";
+      doc.publishError = json.message || `Publish failed with status ${res.status}`;
+      await doc.save();
+      logger.warn(`SCHEDULE_PUBLISH_FAILED [${doc.id}]: ${doc.publishError}`);
+      return doc;
+    }
+
+    doc.publishStatus = "Published";
+    doc.publishedAt = new Date();
+    doc.publishedEntityId = String(json.data?._id || json.data?.id || "");
+    doc.publishError = "";
+    await doc.save();
+    logger.info(`SCHEDULE_PUBLISHED [${doc.id}] -> ${target.path} (${doc.publishedEntityId})`);
+    return doc;
+  } catch (err) {
+    doc.publishStatus = "Failed";
+    doc.publishError = err instanceof Error ? err.message : String(err);
+    await doc.save();
+    logger.warn(`SCHEDULE_PUBLISH_ERROR [${doc.id}]: ${doc.publishError}`);
+    return doc;
+  }
+};
+
+export const processDueSchedules = async (): Promise<void> => {
+  if (workerRunning || mongoose.connection.readyState !== mongoose.ConnectionStates.connected) return;
+  workerRunning = true;
+  try {
+    const dueList = await Schedule.find({
+      isDeleted: false,
+      isActive: true,
+      publishStatus: "Scheduled",
+      scheduledAt: { $lte: new Date() },
+    }).limit(20);
+
+    for (const item of dueList) {
+      const claimed = await Schedule.findOneAndUpdate(
+        { _id: item._id, publishStatus: "Scheduled" },
+        { $set: { publishStatus: "Published", publishedAt: new Date() } },
+        { new: true }
+      );
+      if (claimed) await executePublish(claimed);
+    }
+  } finally {
+    workerRunning = false;
+  }
+};
+
+export const publishScheduleById = async (identifier: string) => {
+  const doc = await Schedule.findOne({ ...identifierFilter(identifier), isDeleted: false });
+  if (!doc) throw AppError.notFound("Schedule not found");
+  const updated = await executePublish(doc);
+  return updated.populate("createdBy", "id fullname email mobile image role");
+};
+
+export const getSchedules = async (query: Record<string, unknown> = {}) => {
+  await processDueSchedules().catch(() => {});
+
+  const filter: Filter = {
+    ...baseListFilter(query),
+    ...searchFilter(str(query.search), ["id", "title", "role", "category", "description", "publishStatus"]),
+  };
+  if (query.role && str(query.role).toLowerCase() !== "all") {
+    filter.role = exactCi(str(query.role));
+  }
+  if (query.category && str(query.category).toLowerCase() !== "all") {
+    filter.category = exactCi(str(query.category));
+  }
+  if (query.publishStatus && str(query.publishStatus).toLowerCase() !== "all") {
+    filter.publishStatus = str(query.publishStatus);
+  }
+
+  const paging = readPagination(query, 20, false);
+  const base = Schedule.find(filter)
+    .populate("createdBy", "id fullname email mobile image role")
+    .sort({ scheduledAt: -1, createdAt: -1 });
+
+  const [schedules, total] = await Promise.all([
+    (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
+    paging.isPaginated ? Schedule.countDocuments(filter) : Promise.resolve(0),
+  ]);
+
+  return paging.isPaginated ? pagedResult("schedules", schedules, total, paging) : schedules;
+};
+
+export const getScheduleById = async (identifier: string) => {
+  const doc = await Schedule.findOne(identifierFilter(identifier)).populate(
+    "createdBy",
+    "id fullname email mobile image role"
+  );
+  if (!doc) throw AppError.notFound("Schedule not found");
+  return doc;
+};
+
+export const createSchedule = async (data: Record<string, unknown>, authUser?: AuthUser) => {
+  const title = str(data.title);
+  if (!title) throw AppError.badRequest("Task title is required");
+
+  const scheduledAt = parseScheduledDate(data.scheduledAt);
+  const isActive = data.isActive !== undefined ? toBool(data.isActive) : true;
+  const creatorId = await resolveUserObjectId(data.createdBy ?? authUser?.id);
+  const actorRole = str(authUser?.role || data.actorRole || data.role).toLowerCase() || "vendor";
+
+  const created = await Schedule.create({
+    title,
+    role: str(data.role) || "Vendor",
+    category: str(data.category) || "Products",
+    priority: normalizePriority(data.priority),
+    scheduledAt,
+    description: str(data.description),
+    payload: data.payload && typeof data.payload === "object" ? data.payload : {},
+    publishStatus: isActive ? "Scheduled" : "Paused",
+    actorRole,
+    isActive,
+    createdBy: creatorId ?? null,
+  });
+
+  if (isActive && scheduledAt.getTime() <= Date.now()) {
+    await processDueSchedules().catch(() => {});
+  }
+
+  const fresh = await Schedule.findById(created._id).populate("createdBy", "id fullname email mobile image role");
+  return fresh || created;
+};
+
+export const updateSchedule = async (identifier: string, data: Record<string, unknown>) => {
+  const doc = await Schedule.findOne(identifierFilter(identifier));
+  if (!doc) throw AppError.notFound("Schedule not found");
+
+  if (data.title !== undefined) doc.title = str(data.title) || doc.title;
+  if (data.role !== undefined) doc.role = str(data.role) || doc.role;
+  if (data.category !== undefined) doc.category = str(data.category) || doc.category;
+  if (data.priority !== undefined) doc.priority = normalizePriority(data.priority);
+  if (data.description !== undefined) doc.description = str(data.description);
+  if (data.scheduledAt !== undefined) doc.scheduledAt = parseScheduledDate(data.scheduledAt);
+  if (data.payload !== undefined && typeof data.payload === "object") doc.payload = data.payload;
+  if (data.isDeleted !== undefined) doc.isDeleted = toBool(data.isDeleted);
+  if (data.isActive !== undefined) doc.isActive = toBool(data.isActive);
+
+  if (!doc.isActive) {
+    doc.publishStatus = "Paused";
+  } else if (doc.publishStatus !== "Published" || data.scheduledAt !== undefined) {
+    if (doc.scheduledAt.getTime() > Date.now()) {
+      doc.publishStatus = "Scheduled";
+      doc.publishError = "";
+    } else if (doc.publishStatus !== "Published") {
+      doc.publishStatus = "Scheduled";
+    }
+  }
+
+  await doc.save();
+
+  if (doc.isActive && doc.publishStatus === "Scheduled" && doc.scheduledAt.getTime() <= Date.now()) {
+    await processDueSchedules().catch(() => {});
+  }
+
+  const fresh = await Schedule.findById(doc._id).populate("createdBy", "id fullname email mobile image role");
+  return fresh || doc;
+};
+
+export const deleteSchedule = async (identifier: string, permanent = false) => {
+  const doc = await Schedule.findOne(identifierFilter(identifier));
+  if (!doc) throw AppError.notFound("Schedule not found");
+  if (permanent || doc.isDeleted) {
+    await Schedule.deleteOne({ _id: doc._id });
+    return { id: doc.id, deleted: true, permanent: true };
+  }
+  doc.isDeleted = true;
+  await doc.save();
+  return doc;
+};
+
+export const bulkDeleteSchedules = async (body: unknown) => {
+  const ids = readBulkIds(body, "ids");
+  if (!ids.length) throw AppError.badRequest("No schedule IDs provided");
+  const filter = bulkFilter(ids);
+  if (isPermanent(body)) {
+    const res = await Schedule.deleteMany(filter);
+    return { deletedCount: res.deletedCount, permanent: true };
+  }
+  const res = await Schedule.updateMany(filter, { isDeleted: true });
+  return { deletedCount: res.modifiedCount, permanent: false };
+};

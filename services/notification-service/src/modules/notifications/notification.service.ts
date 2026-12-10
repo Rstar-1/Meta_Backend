@@ -18,6 +18,7 @@ const SERVICE_TARGETS: Record<string, { url: string; path: string; label: string
   Role: { url: ENV.ROLE_SERVICE_URL, path: "/api/roles", label: "Role" },
   Project: { url: ENV.PROJECT_SERVICE_URL, path: "/api/projects", label: "Project" },
   SocialPost: { url: ENV.SOCIAL_SERVICE_URL, path: "/api/social", label: "Social Post" },
+  Schedule: { url: ENV.SCHEDULER_SERVICE_URL, path: "/api/schedules", label: "Schedule" },
 };
 
 const isAdminRole = (role = ""): boolean => {
