@@ -35,11 +35,3 @@ export interface SeoPageParams {
 export interface SeoDeleteQuery {
   permanent?: string;
 }
-
-export interface SeedQuery {
-  force?: string;
-}
-
-export interface SeedBody {
-  force?: boolean | string;
-}

@@ -3,8 +3,6 @@ import { fileUrl } from "../../../../../shared/middlewares";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
 import { AppError, getAuthUser, successResponse, toBool } from "../../../../../shared/utils";
 import type {
-  SeedBody,
-  SeedQuery,
   SeoBody,
   SeoDeleteQuery,
   SeoListQuery,
@@ -90,16 +88,6 @@ export const bulkDeleteSeo: ApiHandler<EmptyParams, unknown> = async (req, res, 
   try {
     const data = await service.bulkDeleteSeo(req.body);
     successResponse(res, data, "SEO configurations deleted successfully");
-  } catch (error) {
-    next(error);
-  }
-};
-
-export const seedSeo: ApiHandler<EmptyParams, SeedBody, SeedQuery> = async (req, res, next) => {
-  try {
-    const force = toBool(req.query.force) || toBool(req.body?.force);
-    const data = await service.seedInitialSeo(force, getAuthUser(req).id);
-    successResponse(res, data, "SEO seed executed");
   } catch (error) {
     next(error);
   }

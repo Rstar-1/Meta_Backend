@@ -25,7 +25,6 @@ const socialService = require("../dist/services/social-service/src/modules/socia
 const authService = require("../dist/services/auth-service/src/modules/auth/auth.service.js");
 const userService = require("../dist/services/user-service/src/modules/users/user.service.js");
 const { computeReadTime } = require("../dist/services/blog-service/src/modules/blogs/blog.service.js");
-const { SEO_SEED } = require("../dist/services/seo-service/src/modules/seo/seo.seed.js");
 
 test("shared exports expected models including Ecom_api catalog, blog, and SEO models", () => {
   assert.ok(shared.models.Role);
@@ -888,12 +887,10 @@ test("user-service user list reflects users created by auth-service immediately"
   assert.equal(refreshed.users[0].id, "USER-008");
 });
 
-test("blog-service computes readTime and seo-service ships initial 12 page seeds", () => {
+test("blog-service computes readTime", () => {
   assert.equal(computeReadTime("Short post body"), "1 min read");
   const longText = Array.from({ length: 450 }, () => "word").join(" ");
   assert.equal(computeReadTime(longText), "3 min read");
-  assert.equal(SEO_SEED.length, 12);
-  assert.equal(SEO_SEED[0].id, "SEO-001");
 });
 
 test("youtubeService uploads videos via resumable upload, refreshes 401 token, and maps youtubeSignupRequired away from 401", async (t) => {

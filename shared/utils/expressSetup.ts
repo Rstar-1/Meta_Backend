@@ -5,6 +5,7 @@ import { corsOptions } from "../config/cors";
 import { securityMiddleware } from "../config/security";
 import { rateLimiter } from "../middlewares/rateLimit.middleware";
 import { requestIdMiddleware } from "../middlewares/requestId.middleware";
+import { notificationAuditMiddleware } from "../middlewares/notification.middleware";
 import { resolveBase64Images } from "../middlewares/upload.middleware";
 import { accessLogStream } from "./logger";
 
@@ -21,4 +22,5 @@ export const configureApp = (app: Express): void => {
   app.use(morgan("dev"));
   app.use(morgan("combined", { stream: accessLogStream }));
   app.use(rateLimiter);
+  app.use(notificationAuditMiddleware);
 };

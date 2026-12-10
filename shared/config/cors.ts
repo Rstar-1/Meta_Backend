@@ -16,6 +16,7 @@ export const corsOptions: CorsOptions = {
     "X-Youtube-Token",
     "X-Facebook-Token",
     "X-Instagram-Token",
+    "X-Skip-Notification",
   ],
   exposedHeaders: ["Content-Range", "X-Content-Range", "X-Request-Id"],
 };

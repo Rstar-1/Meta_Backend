@@ -21,7 +21,6 @@ import {
   toBool,
   type Filter,
 } from "../../../../../shared/utils";
-import { SEO_SEED, SEO_SEED_IMAGE } from "./seo.seed";
 import type { SeoBody, SeoListQuery } from "./seo.types";
 import { validateSeoType } from "./seo.validation";
 
@@ -40,34 +39,6 @@ const findSeo = async (identifier: string) => {
   );
   if (!seo) throw AppError.notFound("SEO configuration not found");
   return seo;
-};
-
-export const seedInitialSeo = async (force = false, createdBy?: string) => {
-  const count = await SEO.countDocuments();
-  if (count > 0 && !force) {
-    return { message: `SEO collection already has ${count} records. Pass force=true to re-seed.`, count };
-  }
-
-  const creatorId = await resolveUserObjectId(createdBy);
-  for (const item of SEO_SEED) {
-    await SEO.findOneAndUpdate(
-      { $or: [{ id: item.id }, { name: item.name }] },
-      {
-        ...item,
-        page: item.name,
-        image: SEO_SEED_IMAGE,
-        noindex: false,
-        isActive: true,
-        isDeleted: false,
-        createdBy: creatorId ?? null,
-      },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
-    );
-  }
-
-  cache.invalidate(CACHE_NS);
-  logger.info(`SEO_INITIAL_SEEDED: ${SEO_SEED.length} pages populated`);
-  return { message: `Successfully seeded ${SEO_SEED.length} SEO records`, count: SEO_SEED.length };
 };
 
 export const createSeo = async (data: SeoBody, createdBy?: string) => {

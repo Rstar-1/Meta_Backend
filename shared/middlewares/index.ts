@@ -6,3 +6,4 @@ export { upload, fileUrl, handleFormData, resolveBase64Images } from "./upload.m
 export { uploadErrorMiddleware } from "./uploadError.middleware";
 export { errorMiddleware } from "./error.middleware";
 export { notFoundMiddleware } from "./notFound.middleware";
+export { notificationAuditMiddleware } from "./notification.middleware";

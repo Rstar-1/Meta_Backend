@@ -5,7 +5,6 @@ import { logger } from "../../shared/utils";
 import app from "./src/app";
 import { connectDB } from "./src/config/db";
 import { SERVICE_ENV } from "./src/config/env";
-import { seedInitialSeo } from "./src/modules/seo/seo.service";
 
 let server: Server | undefined;
 
@@ -13,9 +12,6 @@ const start = async (): Promise<void> => {
   try {
     await connectDB();
     registerDomainEventListeners();
-    await seedInitialSeo().catch((err) => {
-      logger.warn(`[seo-service] Initial SEO seed skipped: ${err instanceof Error ? err.message : String(err)}`);
-    });
 
     server = app.listen(SERVICE_ENV.PORT, () => {
       logger.info(`🚀 ${SERVICE_ENV.SERVICE_NAME} running on port ${SERVICE_ENV.PORT} [${SERVICE_ENV.NODE_ENV}]`);

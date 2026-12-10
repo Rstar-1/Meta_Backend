@@ -22,4 +22,5 @@ export const GATEWAY_ENV = Object.freeze({
   PRODUCT_SERVICE_URL: process.env.PRODUCT_SERVICE_URL || `http://localhost:${toPort("PRODUCT_SERVICE_PORT", 8011)}`,
   SEO_SERVICE_URL: process.env.SEO_SERVICE_URL || `http://localhost:${toPort("SEO_SERVICE_PORT", 8012)}`,
   LOCATION_SERVICE_URL: process.env.LOCATION_SERVICE_URL || `http://localhost:${toPort("LOCATION_SERVICE_PORT", 8013)}`,
+  NOTIFICATION_SERVICE_URL: process.env.NOTIFICATION_SERVICE_URL || `http://localhost:${toPort("NOTIFICATION_SERVICE_PORT", 8014)}`,
 });

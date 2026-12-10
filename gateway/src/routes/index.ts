@@ -6,6 +6,7 @@ import {
   hostingerProxy,
   leadsProxy,
   locationProxy,
+  notificationProxy,
   productProxy,
   projectProxy,
   roleProxy,
@@ -34,5 +35,6 @@ router.use("/api/categories", productProxy);
 router.use("/api/product-categories", productProxy);
 router.use("/api/seo", seoProxy);
 router.use("/api/locations", locationProxy);
+router.use("/api/notifications", notificationProxy);
 
 export default router;

@@ -12,3 +12,4 @@ export * from "./ProductCategory.model";
 export * from "./Product.model";
 export * from "./SEO.model";
 export * from "./Location.model";
+export * from "./Notification.model";
