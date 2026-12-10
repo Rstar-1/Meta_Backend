@@ -5,6 +5,7 @@ import {
   githubProxy,
   hostingerProxy,
   leadsProxy,
+  locationProxy,
   productProxy,
   projectProxy,
   roleProxy,
@@ -32,5 +33,6 @@ router.use("/api/products", productProxy);
 router.use("/api/categories", productProxy);
 router.use("/api/product-categories", productProxy);
 router.use("/api/seo", seoProxy);
+router.use("/api/locations", locationProxy);
 
 export default router;

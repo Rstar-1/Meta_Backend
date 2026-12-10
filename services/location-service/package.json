@@ -1,0 +1,9 @@
+{
+  "name": "location-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "../../dist/services/location-service/server.js",
+  "scripts": {
+    "start": "node ../../dist/services/location-service/server.js"
+  }
+}

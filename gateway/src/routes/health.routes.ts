@@ -33,6 +33,7 @@ router.get("/", (_req, res) => {
       blog: SERVICES.blog.url,
       product: SERVICES.product.url,
       seo: SERVICES.seo.url,
+      location: SERVICES.location.url,
     },
   });
 });
@@ -50,6 +51,7 @@ router.get("/health", async (_req, res) => {
     probeService(SERVICES.blog.name, SERVICES.blog.url),
     probeService(SERVICES.product.name, SERVICES.product.url),
     probeService(SERVICES.seo.name, SERVICES.seo.url),
+    probeService(SERVICES.location.name, SERVICES.location.url),
   ]);
 
   const allUp = downstream.every((s) => s.status === "up");

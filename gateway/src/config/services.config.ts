@@ -12,4 +12,5 @@ export const SERVICES = {
   blog: { name: "blog-service", url: GATEWAY_ENV.BLOG_SERVICE_URL, port: 8010 },
   product: { name: "product-service", url: GATEWAY_ENV.PRODUCT_SERVICE_URL, port: 8011 },
   seo: { name: "seo-service", url: GATEWAY_ENV.SEO_SERVICE_URL, port: 8012 },
+  location: { name: "location-service", url: GATEWAY_ENV.LOCATION_SERVICE_URL, port: 8013 },
 } as const;

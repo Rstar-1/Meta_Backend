@@ -37,6 +37,9 @@ export const DOMAIN_EVENTS = {
   SEO_CREATED: "seo.created",
   SEO_UPDATED: "seo.updated",
   SEO_DELETED: "seo.deleted",
+  LOCATION_CREATED: "location.created",
+  LOCATION_UPDATED: "location.updated",
+  LOCATION_DELETED: "location.deleted",
 } as const;
 
 export type DomainEventName = (typeof DOMAIN_EVENTS)[keyof typeof DOMAIN_EVENTS];

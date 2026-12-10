@@ -17,6 +17,7 @@ const services = [
   { name: "BLOG:8010", entry: path.join(rootDir, "dist/services/blog-service/server.js") },
   { name: "PRODUCT:8011", entry: path.join(rootDir, "dist/services/product-service/server.js") },
   { name: "SEO:8012", entry: path.join(rootDir, "dist/services/seo-service/server.js") },
+  { name: "LOCATION:8013", entry: path.join(rootDir, "dist/services/location-service/server.js") },
   { name: "GATEWAY:5000", entry: path.join(rootDir, "dist/gateway/server.js") },
 ];
 

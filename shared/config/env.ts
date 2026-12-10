@@ -29,6 +29,7 @@ export interface Env {
   readonly BLOG_SERVICE_PORT: number;
   readonly PRODUCT_SERVICE_PORT: number;
   readonly SEO_SERVICE_PORT: number;
+  readonly LOCATION_SERVICE_PORT: number;
   readonly ROLE_SERVICE_URL: string;
   readonly AUTH_SERVICE_URL: string;
   readonly USER_SERVICE_URL: string;
@@ -40,6 +41,7 @@ export interface Env {
   readonly BLOG_SERVICE_URL: string;
   readonly PRODUCT_SERVICE_URL: string;
   readonly SEO_SERVICE_URL: string;
+  readonly LOCATION_SERVICE_URL: string;
   readonly HOSTINGER_API_BASE_URL: string;
   readonly GITHUB_API_BASE_URL: string;
   readonly NODE_ENV: string;
@@ -77,6 +79,7 @@ export const ENV: Env = Object.freeze({
   BLOG_SERVICE_PORT: toNumber("BLOG_SERVICE_PORT", 8010),
   PRODUCT_SERVICE_PORT: toNumber("PRODUCT_SERVICE_PORT", 8011),
   SEO_SERVICE_PORT: toNumber("SEO_SERVICE_PORT", 8012),
+  LOCATION_SERVICE_PORT: toNumber("LOCATION_SERVICE_PORT", 8013),
   ROLE_SERVICE_URL: optional("ROLE_SERVICE_URL") ?? `http://localhost:${toNumber("ROLE_SERVICE_PORT", 8001)}`,
   AUTH_SERVICE_URL: optional("AUTH_SERVICE_URL") ?? `http://localhost:${toNumber("AUTH_SERVICE_PORT", 8002)}`,
   USER_SERVICE_URL: optional("USER_SERVICE_URL") ?? `http://localhost:${toNumber("USER_SERVICE_PORT", 8003)}`,
@@ -88,6 +91,7 @@ export const ENV: Env = Object.freeze({
   BLOG_SERVICE_URL: optional("BLOG_SERVICE_URL") ?? `http://localhost:${toNumber("BLOG_SERVICE_PORT", 8010)}`,
   PRODUCT_SERVICE_URL: optional("PRODUCT_SERVICE_URL") ?? `http://localhost:${toNumber("PRODUCT_SERVICE_PORT", 8011)}`,
   SEO_SERVICE_URL: optional("SEO_SERVICE_URL") ?? `http://localhost:${toNumber("SEO_SERVICE_PORT", 8012)}`,
+  LOCATION_SERVICE_URL: optional("LOCATION_SERVICE_URL") ?? `http://localhost:${toNumber("LOCATION_SERVICE_PORT", 8013)}`,
   HOSTINGER_API_BASE_URL: optional("HOSTINGER_API_BASE_URL") ?? "https://developers.hostinger.com",
   GITHUB_API_BASE_URL: optional("GITHUB_API_BASE_URL") ?? "https://api.github.com",
   NODE_ENV: envType,
