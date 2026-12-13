@@ -6,19 +6,27 @@ import {
   bulkFilter,
   cache,
   CREATOR_POPULATE,
+  csvDateValue,
+  csvUserLabel,
   exactCi,
+  extractExportRows,
   identifierFilter,
   isPermanent,
   logger,
+  mergeScopeFilter,
   pagedResult,
   readBulkIds,
   readPagination,
   resolveUserObjectId,
   resolveVendorField,
+  resolveVendorScopeFilter,
   searchFilter,
   str,
   toBool,
+  toCsv,
   toNumber,
+  type CsvColumn,
+  type Filter,
 } from "../../../../../shared/utils";
 import type { BlogCategoryBody, BlogCategoryListQuery } from "./blogCategory.types";
 
@@ -90,9 +98,13 @@ export const getBlogCategories = async (query: BlogCategoryListQuery = {}) => {
   const cached = cache.get(cacheKey);
   if (cached) return cached;
 
-  const filter = { ...baseListFilter(query), ...searchFilter(query.search, ["id", "categoryName"]) };
+  const filter: Filter = { ...baseListFilter(query), ...searchFilter(query.search, ["id", "categoryName"]) };
   const paging = readPagination(query, 10, false);
-  const countMap = await blogCountsByCategory();
+  const [vendorScope, countMap] = await Promise.all([
+    resolveVendorScopeFilter(query),
+    blogCountsByCategory(),
+  ]);
+  mergeScopeFilter(filter, vendorScope);
 
   const base = BlogCategory.find(filter).populate(POPULATE).sort({ createdAt: -1 });
   const [categories, total] = await Promise.all([
@@ -191,4 +203,20 @@ export const bulkDeleteBlogCategories = async (body: unknown) => {
     permanentlyDeletedCount: hardIds.length,
     message: `${matched.length} category(s) processed (${softIds.length} moved to trash, ${hardIds.length} permanently deleted)`,
   };
+};
+
+const BLOG_CATEGORY_CSV_COLUMNS: CsvColumn[] = [
+  { header: "ID", value: (r) => r.id || r._id || "" },
+  { header: "Category Name", value: (r) => r.categoryName || "" },
+  { header: "Blogs Count", value: (r) => r.count ?? 0 },
+  { header: "Vendor", value: (r) => csvUserLabel(r.vendorBy) },
+  { header: "Created By", value: (r) => csvUserLabel(r.createdBy) },
+  { header: "Active", value: (r) => (r.isActive ? "Yes" : "No") },
+  { header: "Deleted", value: (r) => (r.isDeleted ? "Yes" : "No") },
+  { header: "Created At", value: (r) => csvDateValue(r.createdAt) },
+];
+
+export const exportBlogCategoriesCsv = async (query: BlogCategoryListQuery = {}) => {
+  const result = await getBlogCategories({ ...query, page: 1, limit: "all" } as BlogCategoryListQuery);
+  return toCsv(extractExportRows(result, "categories", query), BLOG_CATEGORY_CSV_COLUMNS);
 };

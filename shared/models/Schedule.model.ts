@@ -1,5 +1,5 @@
 import { Schema, model, type InferSchemaType } from "mongoose";
-import { applySequentialId, withVirtuals } from "../utils/helpers";
+import { aliasVirtual, applySequentialId, withVirtuals } from "../utils/helpers";
 
 export const SCHEDULE_PRIORITIES = ["low", "medium", "high"] as const;
 export const SCHEDULE_PUBLISH_STATUSES = ["Scheduled", "Published", "Failed", "Paused"] as const;
@@ -22,10 +22,12 @@ const scheduleSchema = new Schema(
     isActive: { type: Boolean, default: true },
     isDeleted: { type: Boolean, default: false },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    vendorBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   withVirtuals
 );
 
+aliasVirtual(scheduleSchema, "VendorBy", "vendorBy");
 scheduleSchema.index({ publishStatus: 1, scheduledAt: 1, isDeleted: 1 });
 applySequentialId(scheduleSchema, "SCH", "schedules");
 

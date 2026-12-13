@@ -31,15 +31,19 @@ const isAdminRole = (role = ""): boolean => {
 const visibilityFilter = (user: AuthUser): Filter => {
   const userObjId = mongoose.isValidObjectId(user.id) ? new mongoose.Types.ObjectId(user.id) : null;
   const notCleared: Filter = userObjId ? { clearedBy: { $ne: userObjId } } : {};
+  const roleLow = String(user.role || "").toLowerCase().trim();
   if (isAdminRole(user.role)) {
     return {
       isDeleted: false,
       ...notCleared,
-      $or: [{ recipientRole: "admin" }, ...(userObjId ? [{ recipientUserId: userObjId }] : [])],
+      $or: [{ recipientRole: "admin" }, ...(userObjId ? [{ recipientUserId: userObjId }, { actorId: userObjId }] : [])],
     };
   }
-  return userObjId
-    ? { isDeleted: false, ...notCleared, recipientUserId: userObjId }
+  const orClauses: Filter[] = [];
+  if (userObjId) orClauses.push({ recipientUserId: userObjId }, { actorId: userObjId });
+  if (roleLow) orClauses.push({ recipientRole: roleLow, recipientUserId: null });
+  return orClauses.length
+    ? { isDeleted: false, ...notCleared, $or: orClauses }
     : { isDeleted: false, _id: new mongoose.Types.ObjectId("000000000000000000000000") };
 };
 

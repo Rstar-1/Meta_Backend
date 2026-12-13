@@ -1,5 +1,5 @@
 import { Schema, model, type InferSchemaType } from "mongoose";
-import { aliasVirtual, applySequentialId, withVirtuals } from "../utils/helpers";
+import { aliasVirtual, applyListIndexes, applySequentialId, withVirtuals } from "../utils/helpers";
 
 const blogCategorySchema = new Schema(
   {
@@ -17,6 +17,7 @@ const blogCategorySchema = new Schema(
 aliasVirtual(blogCategorySchema, "name", "categoryName");
 aliasVirtual(blogCategorySchema, "VendorBy", "vendorBy");
 applySequentialId(blogCategorySchema, "BCAT", "blogcategories");
+applyListIndexes(blogCategorySchema);
 
 export const BlogCategory = model("BlogCategory", blogCategorySchema, "blogcategories");
 export type IBlogCategory = InferSchemaType<typeof blogCategorySchema>;

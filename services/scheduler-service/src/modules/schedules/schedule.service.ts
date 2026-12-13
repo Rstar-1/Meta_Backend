@@ -6,6 +6,7 @@ import {
   AppError,
   baseListFilter,
   bulkFilter,
+  CREATOR_POPULATE,
   exactCi,
   generateToken,
   identifierFilter,
@@ -15,11 +16,25 @@ import {
   readBulkIds,
   readPagination,
   resolveUserObjectId,
+  resolveVendorField,
   searchFilter,
   str,
   toBool,
   type Filter,
 } from "../../../../../shared/utils";
+
+const POPULATE = [
+  { path: "createdBy", select: CREATOR_POPULATE },
+  { path: "vendorBy", select: CREATOR_POPULATE },
+];
+
+const readScheduleVendorInput = (data: Record<string, unknown>): Record<string, unknown> => {
+  const payloadObj = data.payload && typeof data.payload === "object" ? (data.payload as Record<string, unknown>) : undefined;
+  return {
+    vendorBy: data.vendorBy ?? payloadObj?.vendorBy,
+    VendorBy: data.VendorBy ?? payloadObj?.VendorBy,
+  };
+};
 
 const CATEGORY_TARGETS: Record<string, { url: string; path: string }> = {
   products: { url: ENV.PRODUCT_SERVICE_URL, path: "/api/products" },
@@ -75,6 +90,7 @@ const executePublish = async (doc: InstanceType<typeof Schedule>) => {
   const postBody: Record<string, unknown> = {
     ...rawPayload,
     ...(doc.createdBy ? { createdBy: String(doc.createdBy) } : {}),
+    ...(doc.vendorBy && !rawPayload.vendorBy ? { vendorBy: String(doc.vendorBy) } : {}),
   };
 
   try {
@@ -141,7 +157,7 @@ export const publishScheduleById = async (identifier: string) => {
   const doc = await Schedule.findOne({ ...identifierFilter(identifier), isDeleted: false });
   if (!doc) throw AppError.notFound("Schedule not found");
   const updated = await executePublish(doc);
-  return updated.populate("createdBy", "id fullname email mobile image role");
+  return updated.populate(POPULATE);
 };
 
 export const getSchedules = async (query: Record<string, unknown> = {}) => {
@@ -163,7 +179,7 @@ export const getSchedules = async (query: Record<string, unknown> = {}) => {
 
   const paging = readPagination(query, 20, false);
   const base = Schedule.find(filter)
-    .populate("createdBy", "id fullname email mobile image role")
+    .populate(POPULATE)
     .sort({ scheduledAt: -1, createdAt: -1 });
 
   const [schedules, total] = await Promise.all([
@@ -175,10 +191,7 @@ export const getSchedules = async (query: Record<string, unknown> = {}) => {
 };
 
 export const getScheduleById = async (identifier: string) => {
-  const doc = await Schedule.findOne(identifierFilter(identifier)).populate(
-    "createdBy",
-    "id fullname email mobile image role"
-  );
+  const doc = await Schedule.findOne(identifierFilter(identifier)).populate(POPULATE);
   if (!doc) throw AppError.notFound("Schedule not found");
   return doc;
 };
@@ -190,6 +203,7 @@ export const createSchedule = async (data: Record<string, unknown>, authUser?: A
   const scheduledAt = parseScheduledDate(data.scheduledAt);
   const isActive = data.isActive !== undefined ? toBool(data.isActive) : true;
   const creatorId = await resolveUserObjectId(data.createdBy ?? authUser?.id);
+  const vendorById = await resolveVendorField(readScheduleVendorInput(data));
   const actorRole = str(authUser?.role || data.actorRole || data.role).toLowerCase() || "vendor";
 
   const created = await Schedule.create({
@@ -204,13 +218,14 @@ export const createSchedule = async (data: Record<string, unknown>, authUser?: A
     actorRole,
     isActive,
     createdBy: creatorId ?? null,
+    vendorBy: vendorById ?? null,
   });
 
   if (isActive && scheduledAt.getTime() <= Date.now()) {
     await processDueSchedules().catch(() => {});
   }
 
-  const fresh = await Schedule.findById(created._id).populate("createdBy", "id fullname email mobile image role");
+  const fresh = await Schedule.findById(created._id).populate(POPULATE);
   return fresh || created;
 };
 
@@ -225,6 +240,8 @@ export const updateSchedule = async (identifier: string, data: Record<string, un
   if (data.description !== undefined) doc.description = str(data.description);
   if (data.scheduledAt !== undefined) doc.scheduledAt = parseScheduledDate(data.scheduledAt);
   if (data.payload !== undefined && typeof data.payload === "object") doc.payload = data.payload;
+  const vendorById = await resolveVendorField(readScheduleVendorInput(data));
+  if (vendorById !== undefined) doc.vendorBy = vendorById;
   if (data.isDeleted !== undefined) doc.isDeleted = toBool(data.isDeleted);
   if (data.isActive !== undefined) doc.isActive = toBool(data.isActive);
 
@@ -245,7 +262,7 @@ export const updateSchedule = async (identifier: string, data: Record<string, un
     await processDueSchedules().catch(() => {});
   }
 
-  const fresh = await Schedule.findById(doc._id).populate("createdBy", "id fullname email mobile image role");
+  const fresh = await Schedule.findById(doc._id).populate(POPULATE);
   return fresh || doc;
 };
 

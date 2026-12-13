@@ -8,6 +8,7 @@ import {
   createBlog,
   deleteBlog,
   deleteReview,
+  exportBlogsCsv,
   getBlogById,
   getBlogs,
   updateBlog,
@@ -19,6 +20,7 @@ const router = Router();
 router.use("/categories", blogCategoryRoutes);
 
 router.get("/", getBlogs);
+router.get("/exportcsv", authMiddleware, exportBlogsCsv);
 router.post("/", authMiddleware, checkPermission(PERMISSIONS.BLOG_CREATE), upload.single("image"), createBlog);
 
 router.post("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.BLOG_DELETE), handleFormData, bulkDeleteBlogs);

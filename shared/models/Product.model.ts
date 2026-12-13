@@ -1,5 +1,5 @@
 import { Schema, model, type InferSchemaType } from "mongoose";
-import { aliasVirtual, applySequentialId, withVirtuals } from "../utils/helpers";
+import { aliasVirtual, applyListIndexes, applySequentialId, withVirtuals } from "../utils/helpers";
 import { reviewSchema, specificationSchema } from "./Review.schema";
 
 export const PRODUCT_SEVERITIES = ["pending", "approved", "rejected", "low", "medium", "high"] as const;
@@ -35,6 +35,8 @@ const productSchema = new Schema(
 aliasVirtual(productSchema, "name", "productName");
 aliasVirtual(productSchema, "VendorBy", "vendorBy");
 applySequentialId(productSchema, "PROD", "products");
+applyListIndexes(productSchema);
+productSchema.index({ categoryId: 1, isDeleted: 1 });
 
 export const Product = model("Product", productSchema, "products");
 export type IProduct = InferSchemaType<typeof productSchema>;

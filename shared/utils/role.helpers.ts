@@ -96,6 +96,32 @@ const resolveAssignedField = async (
 export const resolveVendorField = (data?: object | null) => resolveAssignedField(data, ["vendorBy", "VendorBy"]);
 export const resolveHrField = (data?: object | null) => resolveAssignedField(data, ["hrBy", "HrBy"]);
 
+/** Builds a Mongo filter scoping records to an assigned vendor or creator when `vendorBy`/`vendorId`/`vendor` is provided. */
+export const resolveVendorScopeFilter = async (
+  query: { vendorBy?: unknown; vendorId?: unknown; vendor?: unknown }
+): Promise<Filter | null> => {
+  const raw = str(query.vendorBy || query.vendorId || query.vendor);
+  if (!raw || raw.toLowerCase() === "all") return null;
+  const oid = await resolveUserObjectId(raw);
+  if (!oid) return { _id: { $in: [] } };
+  const objectId = new mongoose.Types.ObjectId(oid);
+  return { $or: [{ vendorBy: objectId }, { vendorBy: null, createdBy: objectId }] };
+};
+
+/** Merges an optional `$or` scope filter into an existing Mongoose filter without overwriting search `$or`. */
+export const mergeScopeFilter = (filter: Filter, scope: Filter | null): void => {
+  if (!scope) return;
+  if (Array.isArray(filter.$and)) {
+    (filter.$and as Filter[]).push(scope);
+  } else if (filter.$or && scope.$or) {
+    const searchOr = filter.$or;
+    delete filter.$or;
+    filter.$and = [{ $or: searchOr }, scope];
+  } else {
+    Object.assign(filter, scope);
+  }
+};
+
 export const resolveUserObjectId = async (identifier: unknown): Promise<string | undefined> => {
   if (!identifier) return undefined;
   let strId = "";

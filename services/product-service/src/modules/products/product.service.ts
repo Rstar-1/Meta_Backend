@@ -12,21 +12,29 @@ import {
   bulkFilter,
   cache,
   CREATOR_POPULATE,
+  csvCategoryLabel,
+  csvDateValue,
+  csvUserLabel,
   exactCi,
+  extractExportRows,
   identifierFilter,
   isObjectId,
   isPermanent,
   logger,
+  mergeScopeFilter,
   pagedResult,
   parseList,
   readBulkIds,
   readPagination,
   resolveUserObjectId,
   resolveVendorField,
+  resolveVendorScopeFilter,
   searchFilter,
   str,
   toBool,
+  toCsv,
   toNumber,
+  type CsvColumn,
   type Filter,
 } from "../../../../../shared/utils";
 import type { ProductBody, ProductListQuery } from "./product.types";
@@ -34,10 +42,14 @@ import { validateProductSeverity } from "./product.validation";
 
 const CACHE_NS = "products";
 
-const POPULATE = [
+const LIST_POPULATE = [
   { path: "categoryId", select: "id categoryName count" },
   { path: "createdBy", select: CREATOR_POPULATE },
   { path: "vendorBy", select: CREATOR_POPULATE },
+];
+
+const POPULATE = [
+  ...LIST_POPULATE,
   { path: "reviews.createdBy", select: CREATOR_POPULATE },
 ];
 
@@ -79,12 +91,15 @@ export const createProduct = async (data: ProductBody, createdBy?: string) => {
     throw AppError.badRequest("Valid price is required");
   }
 
-  const categoryId = await resolveCategoryId(data.categoryId);
   const id = str(data.id);
-  if (id && (await Product.exists({ id }))) throw AppError.conflict(`Product with ID ${id} already exists`);
+  const [categoryId, existingId, creatorId, vendorById] = await Promise.all([
+    resolveCategoryId(data.categoryId),
+    id ? Product.exists({ id }) : Promise.resolve(null),
+    resolveUserObjectId(createdBy),
+    resolveVendorField(data),
+  ]);
+  if (existingId) throw AppError.conflict(`Product with ID ${id} already exists`);
 
-  const creatorId = await resolveUserObjectId(createdBy);
-  const vendorById = await resolveVendorField(data);
   const product = await Product.create({
     ...(id ? { id } : {}),
     productName,
@@ -109,12 +124,15 @@ export const createProduct = async (data: ProductBody, createdBy?: string) => {
     vendorBy: vendorById ?? null,
   });
 
-  await changeCategoryCount(categoryId, 1);
+  await Promise.all([
+    changeCategoryCount(categoryId, 1),
+    product.populate(LIST_POPULATE),
+  ]);
   cache.invalidate(CACHE_NS);
   cache.invalidate("product-categories");
   eventBus.publish(DOMAIN_EVENTS.PRODUCT_CREATED, { entityId: product.id });
   logger.info(`PRODUCT_CREATED: ${product.productName} (${product.id})`);
-  return product.populate(POPULATE);
+  return product;
 };
 
 export const getProducts = async (query: ProductListQuery = {}) => {
@@ -127,20 +145,25 @@ export const getProducts = async (query: ProductListQuery = {}) => {
     ...searchFilter(query.search, ["id", "productName", "shortDesc", "description"]),
   };
 
+  const [vendorScope, catDoc] = await Promise.all([
+    resolveVendorScopeFilter(query),
+    query.categoryId && !isObjectId(query.categoryId)
+      ? ProductCategory.findOne({ id: query.categoryId }).select("_id").lean()
+      : Promise.resolve(null),
+  ]);
+  mergeScopeFilter(filter, vendorScope);
+
   if (query.categoryId) {
-    if (isObjectId(query.categoryId)) {
-      filter.categoryId = new mongoose.Types.ObjectId(query.categoryId);
-    } else {
-      const cat = await ProductCategory.findOne({ id: query.categoryId }).select("_id").lean();
-      filter.categoryId = cat?._id ?? new mongoose.Types.ObjectId();
-    }
+    filter.categoryId = isObjectId(query.categoryId)
+      ? new mongoose.Types.ObjectId(query.categoryId)
+      : (catDoc?._id ?? new mongoose.Types.ObjectId());
   }
   if (query.severity) filter.severity = validateProductSeverity(query.severity);
   if (query.isTrending !== undefined) filter.isTrending = toBool(query.isTrending);
   if (query.stockStatus !== undefined) filter.stockStatus = toBool(query.stockStatus);
 
   const paging = readPagination(query, 10, false);
-  const base = Product.find(filter).populate(POPULATE).sort({ createdAt: -1 });
+  const base = Product.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 });
   const [products, total] = await Promise.all([
     (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
     paging.isPaginated ? Product.countDocuments(filter) : Promise.resolve(0),
@@ -291,4 +314,27 @@ export const deleteReview = async (identifier: string, reviewId: string) => {
   cache.invalidate(CACHE_NS);
   logger.info(`REVIEW_DELETED: ${reviewId} from product ${product.id}`);
   return product.populate(POPULATE);
+};
+
+const PRODUCT_CSV_COLUMNS: CsvColumn[] = [
+  { header: "ID", value: (r) => r.id || r._id || "" },
+  { header: "Product Name", value: (r) => r.productName || "" },
+  { header: "Category", value: (r) => csvCategoryLabel(r.categoryId) },
+  { header: "Price", value: (r) => r.price ?? "" },
+  { header: "Currency", value: (r) => r.currency || "INR" },
+  { header: "Stock", value: (r) => r.totalStock ?? 0 },
+  { header: "Unit", value: (r) => r.unit || "" },
+  { header: "In Stock", value: (r) => (r.stockStatus ? "Yes" : "No") },
+  { header: "Trending", value: (r) => (r.isTrending ? "Yes" : "No") },
+  { header: "Severity", value: (r) => r.severity || "" },
+  { header: "Vendor", value: (r) => csvUserLabel(r.vendorBy) },
+  { header: "Created By", value: (r) => csvUserLabel(r.createdBy) },
+  { header: "Active", value: (r) => (r.isActive ? "Yes" : "No") },
+  { header: "Deleted", value: (r) => (r.isDeleted ? "Yes" : "No") },
+  { header: "Created At", value: (r) => csvDateValue(r.createdAt) },
+];
+
+export const exportProductsCsv = async (query: ProductListQuery = {}) => {
+  const result = await getProducts({ ...query, page: 1, limit: "all" } as ProductListQuery);
+  return toCsv(extractExportRows(result, "products", query), PRODUCT_CSV_COLUMNS);
 };

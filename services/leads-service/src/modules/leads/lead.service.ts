@@ -15,6 +15,9 @@ import {
   bulkFilter,
   cache,
   CREATOR_POPULATE,
+  csvDateValue,
+  csvUserLabel,
+  extractExportRows,
   identifierFilter,
   isObjectId,
   isPermanent,
@@ -26,7 +29,9 @@ import {
   searchFilter,
   str,
   toBool,
+  toCsv,
   toNumber,
+  type CsvColumn,
   type Filter,
 } from "../../../../../shared/utils";
 import type { LeadBody, LeadListQuery } from "./lead.types";
@@ -218,16 +223,18 @@ export const getLeads = async (query: LeadListQuery = {}) => {
         filter.category = normalizedCat;
       }
 
-      const filterVendorMobile = str(query.clientKey || query.vendorMobile);
+      const filterVendorMobile = str(query.clientKey || query.vendorMobile || query.vendorBy || query.vendorId);
       let vendorFilterScope: Filter | null = null;
-      if (filterVendorMobile) {
+      if (filterVendorMobile && filterVendorMobile.toLowerCase() !== "all") {
+        const userOr: Filter[] = [{ mobile: filterVendorMobile }, { id: filterVendorMobile }];
+        if (isObjectId(filterVendorMobile)) userOr.push({ _id: new mongoose.Types.ObjectId(filterVendorMobile) });
         const vUser = await User.findOne({
-          $or: [{ mobile: filterVendorMobile }, { id: filterVendorMobile }],
+          $or: userOr,
           isDeleted: false,
         }).lean();
-        const vId = vUser ? new mongoose.Types.ObjectId(vUser._id) : null;
+        const vId = vUser ? new mongoose.Types.ObjectId(vUser._id) : (isObjectId(filterVendorMobile) ? new mongoose.Types.ObjectId(filterVendorMobile) : null);
         vendorFilterScope = vId
-          ? { $or: [{ clientKey: filterVendorMobile }, { vendorBy: vId }] }
+          ? { $or: [{ clientKey: filterVendorMobile }, { vendorBy: vId }, { vendorBy: null, createdBy: vId }] }
           : { clientKey: filterVendorMobile };
 
         if (Array.isArray(filter.$and)) {
@@ -416,4 +423,41 @@ export const bulkDeleteLeads = async (body: unknown) => {
 
   const result = await Lead.updateMany(filter, { $set: { isDeleted: true } });
   return { message: `${result.modifiedCount} leads soft deleted`, modifiedCount: result.modifiedCount };
+};
+
+const formatLeadProducts = (products: unknown): string => {
+  if (!Array.isArray(products)) return "";
+  return products
+    .map((p) => {
+      if (!p || typeof p !== "object") return String(p || "");
+      const item = p as Record<string, unknown>;
+      const title = item.productName || item.name || item.product || item.productId || "";
+      const qty = item.quantity ?? "";
+      return qty !== "" ? `${title} (x${qty})` : String(title);
+    })
+    .filter(Boolean)
+    .join("; ");
+};
+
+const LEAD_CSV_COLUMNS: CsvColumn[] = [
+  { header: "ID", value: (r) => r.id || r._id || "" },
+  { header: "Category", value: (r) => r.category || "" },
+  { header: "Name", value: (r) => r.name || "" },
+  { header: "Mobile", value: (r) => r.mobile || "" },
+  { header: "Email", value: (r) => r.email || "" },
+  { header: "Location", value: (r) => r.location || "" },
+  { header: "Products", value: (r) => formatLeadProducts(r.products) },
+  { header: "Quantity", value: (r) => r.quantity ?? "" },
+  { header: "Severity", value: (r) => r.severity || "" },
+  { header: "Description", value: (r) => r.description || r.notes || "" },
+  { header: "Vendor", value: (r) => csvUserLabel(r.vendorBy) },
+  { header: "Created By", value: (r) => csvUserLabel(r.createdBy) },
+  { header: "Active", value: (r) => (r.isActive ? "Yes" : "No") },
+  { header: "Deleted", value: (r) => (r.isDeleted ? "Yes" : "No") },
+  { header: "Created At", value: (r) => csvDateValue(r.createdAt) },
+];
+
+export const exportLeadsCsv = async (query: LeadListQuery = {}) => {
+  const result = await getLeads({ ...query, page: 1, limit: "all" } as LeadListQuery);
+  return toCsv(extractExportRows(result, "leads", query), LEAD_CSV_COLUMNS);
 };

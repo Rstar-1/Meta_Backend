@@ -5,6 +5,7 @@ import {
   bulkDeleteCategories,
   createCategory,
   deleteCategory,
+  exportCategoriesCsv,
   getCategories,
   getCategoryById,
   updateCategory,
@@ -13,6 +14,7 @@ import {
 const router = Router();
 
 router.get("/", getCategories);
+router.get("/exportcsv", authMiddleware, exportCategoriesCsv);
 router.post("/", authMiddleware, checkPermission(PERMISSIONS.CATEGORY_CREATE), upload.single("image"), createCategory);
 
 router.post("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.CATEGORY_DELETE), handleFormData, bulkDeleteCategories);

@@ -202,19 +202,34 @@ const recordAuditNotification = async (params: {
     readBy: actorObjId && !isPendingVendorItem && !isVendorActor ? [actorObjId] : [],
   });
 
-  // Notify owning vendor when an admin/operator updates, changes status, or deletes their item
+  // Notify target user / owning role assignee (vendor, hr, manager, accountant, user)
   if (!isVendorActor) {
-    const ownerId = extractRefId(doc.vendorBy) || extractRefId(doc.createdBy);
+    const ownerId =
+      extractRefId(doc.vendorBy) ||
+      extractRefId(doc.hrBy) ||
+      extractRefId(doc.managerBy) ||
+      extractRefId(doc.accountantBy) ||
+      (meta.entityType === "User" ? extractRefId(doc._id) : undefined) ||
+      extractRefId(doc.createdBy);
     if (ownerId && ownerId !== actorId && mongoose.isValidObjectId(ownerId)) {
       await Notification.create({
         actorId: actorObjId,
         actorName,
         actorRole,
         actorAvatar,
-        recipientRole: "vendor",
+        recipientRole:
+          meta.entityType === "User"
+            ? String(doc.role || "vendor").toLowerCase().trim()
+            : doc.hrBy
+              ? "hr"
+              : doc.managerBy
+                ? "manager"
+                : doc.accountantBy
+                  ? "accountant"
+                  : "vendor",
         recipientUserId: new mongoose.Types.ObjectId(ownerId),
         action,
-        actionText: `${verb} your ${meta.label}`,
+        actionText: meta.entityType === "User" ? `${verb} ${meta.label}` : `${verb} your ${meta.label}`,
         entityType: meta.entityType,
         entityId,
         targetName,

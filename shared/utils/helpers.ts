@@ -168,6 +168,8 @@ export interface ListQuery {
   isActive?: string | boolean;
   userId?: string;
   createdBy?: string;
+  vendorBy?: string;
+  vendorId?: string;
   mobile?: string;
   vendorMobile?: string;
   vendor?: string;
@@ -377,6 +379,13 @@ export const nextSequentialId = async (
     /* fallback to timestamp sequential id */
   }
   return `${prefix}-${Date.now().toString().slice(-6)}`;
+};
+
+export const applyListIndexes = (schema: Schema): void => {
+  schema.index({ isDeleted: 1, createdAt: -1 });
+  schema.index({ isDeleted: 1, isActive: 1, createdAt: -1 });
+  schema.index({ vendorBy: 1, isDeleted: 1, createdAt: -1 });
+  schema.index({ createdBy: 1, isDeleted: 1, createdAt: -1 });
 };
 
 export const applySequentialId = (

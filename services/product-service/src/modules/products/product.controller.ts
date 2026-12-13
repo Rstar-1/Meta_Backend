@@ -2,7 +2,7 @@ import { HTTP_STATUS } from "../../../../../shared/constants";
 import { fileUrl } from "../../../../../shared/middlewares";
 import type { ReviewInput } from "../../../../../shared/models";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
-import { getAuthUser, successResponse } from "../../../../../shared/utils";
+import { createCsvExportHandler, getAuthUser, successResponse } from "../../../../../shared/utils";
 import type { ProductBody, ProductFiles, ProductListQuery, ReviewParams } from "./product.types";
 import * as service from "./product.service";
 import { validateCreateProduct, validateUpdateProduct } from "./product.validation";
@@ -91,3 +91,5 @@ export const deleteReview: ApiHandler<ReviewParams> = async (req, res, next) => 
     next(error);
   }
 };
+
+export const exportProductsCsv = createCsvExportHandler<ProductListQuery>("products.csv", service.exportProductsCsv);

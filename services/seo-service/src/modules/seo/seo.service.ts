@@ -6,19 +6,26 @@ import {
   bulkFilter,
   cache,
   CREATOR_POPULATE,
+  csvDateValue,
+  csvUserLabel,
   exactCi,
+  extractExportRows,
   identifierFilter,
   isPermanent,
   logger,
+  mergeScopeFilter,
   pagedResult,
   parseList,
   readBulkIds,
   readPagination,
   resolveUserObjectId,
   resolveVendorField,
+  resolveVendorScopeFilter,
   searchFilter,
   str,
   toBool,
+  toCsv,
+  type CsvColumn,
   type Filter,
 } from "../../../../../shared/utils";
 import type { SeoBody, SeoListQuery } from "./seo.types";
@@ -104,6 +111,7 @@ export const getSeoList = async (query: SeoListQuery = {}) => {
     ...searchFilter(query.search, ["id", "name", "page", "path", "title", "description", "keywords"]),
   };
   if (query.type) filter.type = str(query.type).toLowerCase();
+  mergeScopeFilter(filter, await resolveVendorScopeFilter(query));
 
   const paging = readPagination(query, 20, false);
   const base = SEO.find(filter).populate(POPULATE).sort({ createdAt: 1 });
@@ -204,4 +212,26 @@ export const bulkDeleteSeo = async (body: unknown) => {
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.SEO_DELETED, { metadata: { count: result.modifiedCount } });
   return { message: `${result.modifiedCount} SEO configurations soft deleted`, modifiedCount: result.modifiedCount };
+};
+
+const SEO_CSV_COLUMNS: CsvColumn[] = [
+  { header: "ID", value: (r) => r.id || r._id || "" },
+  { header: "Name", value: (r) => r.name || "" },
+  { header: "Page", value: (r) => r.page || "" },
+  { header: "Path", value: (r) => r.path || "" },
+  { header: "Page Type", value: (r) => r.type || "" },
+  { header: "Meta Title", value: (r) => r.title || "" },
+  { header: "Meta Description", value: (r) => r.description || "" },
+  { header: "Keywords", value: (r) => r.keywords || "" },
+  { header: "NoIndex", value: (r) => (r.noindex ? "Yes" : "No") },
+  { header: "Vendor", value: (r) => csvUserLabel(r.vendorBy) },
+  { header: "Created By", value: (r) => csvUserLabel(r.createdBy) },
+  { header: "Active", value: (r) => (r.isActive ? "Yes" : "No") },
+  { header: "Deleted", value: (r) => (r.isDeleted ? "Yes" : "No") },
+  { header: "Created At", value: (r) => csvDateValue(r.createdAt) },
+];
+
+export const exportSeoCsv = async (query: SeoListQuery = {}) => {
+  const result = await getSeoList({ ...query, page: 1, limit: "all" } as SeoListQuery);
+  return toCsv(extractExportRows(result, "seos", query), SEO_CSV_COLUMNS);
 };

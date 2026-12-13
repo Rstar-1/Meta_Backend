@@ -1,5 +1,5 @@
 import { Schema, model, type InferSchemaType } from "mongoose";
-import { aliasVirtual, applySequentialId, withVirtuals } from "../utils/helpers";
+import { aliasVirtual, applyListIndexes, applySequentialId, withVirtuals } from "../utils/helpers";
 
 export const LEAD_SEVERITIES = ["high", "medium", "low"] as const;
 export type LeadSeverity = (typeof LEAD_SEVERITIES)[number];
@@ -48,6 +48,7 @@ leadSchema.virtual("requirementDetails").get(function () {
 });
 
 applySequentialId(leadSchema, "LED", "leads");
+applyListIndexes(leadSchema);
 
 leadSchema.pre("validate", function () {
   if (this.category && !(LEAD_CATEGORIES as readonly string[]).includes(this.category)) {

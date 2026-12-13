@@ -5,6 +5,7 @@ import {
   bulkDeleteSeo,
   createSeo,
   deleteSeo,
+  exportSeoCsv,
   getSeoById,
   getSeoByPage,
   getSeoByPath,
@@ -18,6 +19,7 @@ const canManage = [authMiddleware, checkPermission(PERMISSIONS.SEO_MANAGE)];
 
 /* Public reads */
 router.get("/", getSeoList);
+router.get("/exportcsv", authMiddleware, exportSeoCsv);
 router.get("/by-path", getSeoByPath);
 router.get("/page/:page", getSeoByPage);
 

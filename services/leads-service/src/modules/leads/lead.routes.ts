@@ -5,6 +5,7 @@ import {
   bulkDeleteLeads,
   createLead,
   deleteLead,
+  exportLeadsCsv,
   getLeadById,
   getLeads,
   updateLead,
@@ -16,6 +17,7 @@ const router = Router();
 router.post("/", optionalAuth, handleFormData, createLead);
 
 router.get("/", authMiddleware, checkPermission(PERMISSIONS.LEAD_VIEW), getLeads);
+router.get("/exportcsv", authMiddleware, checkPermission(PERMISSIONS.LEAD_VIEW), exportLeadsCsv);
 router.post("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.LEAD_DELETE), handleFormData, bulkDeleteLeads);
 router.delete("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.LEAD_DELETE), handleFormData, bulkDeleteLeads);
 router.get("/:id", authMiddleware, checkPermission(PERMISSIONS.LEAD_VIEW), getLeadById);

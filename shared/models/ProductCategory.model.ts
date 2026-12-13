@@ -1,5 +1,5 @@
 import { Schema, model, type InferSchemaType } from "mongoose";
-import { aliasVirtual, applySequentialId, withVirtuals } from "../utils/helpers";
+import { aliasVirtual, applyListIndexes, applySequentialId, withVirtuals } from "../utils/helpers";
 
 const productCategorySchema = new Schema(
   {
@@ -21,6 +21,7 @@ const productCategorySchema = new Schema(
 aliasVirtual(productCategorySchema, "name", "categoryName");
 aliasVirtual(productCategorySchema, "VendorBy", "vendorBy");
 applySequentialId(productCategorySchema, "PCAT", "categories");
+applyListIndexes(productCategorySchema);
 
 /** Stored in the `categories` collection. */
 export const ProductCategory = model("ProductCategory", productCategorySchema, "categories");

@@ -5,6 +5,7 @@ import {
   bulkDeleteBlogCategories,
   createBlogCategory,
   deleteBlogCategory,
+  exportBlogCategoriesCsv,
   getBlogCategories,
   getBlogCategoryById,
   updateBlogCategory,
@@ -13,6 +14,7 @@ import {
 const router = Router();
 
 router.get("/", getBlogCategories);
+router.get("/exportcsv", authMiddleware, exportBlogCategoriesCsv);
 router.post("/", authMiddleware, checkPermission(PERMISSIONS.BLOG_CREATE), handleFormData, createBlogCategory);
 
 router.post("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.BLOG_DELETE), handleFormData, bulkDeleteBlogCategories);

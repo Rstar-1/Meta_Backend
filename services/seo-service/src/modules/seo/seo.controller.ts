@@ -1,7 +1,7 @@
 import { HTTP_STATUS } from "../../../../../shared/constants";
 import { fileUrl } from "../../../../../shared/middlewares";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
-import { AppError, getAuthUser, successResponse, toBool } from "../../../../../shared/utils";
+import { AppError, createCsvExportHandler, getAuthUser, successResponse, toBool } from "../../../../../shared/utils";
 import type {
   SeoBody,
   SeoDeleteQuery,
@@ -107,3 +107,5 @@ export const uploadImage: ApiHandler = async (req, res, next) => {
     next(error);
   }
 };
+
+export const exportSeoCsv = createCsvExportHandler<SeoListQuery>("seo.csv", service.exportSeoCsv);

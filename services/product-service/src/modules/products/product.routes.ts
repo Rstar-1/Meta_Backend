@@ -7,6 +7,7 @@ import {
   createProduct,
   deleteProduct,
   deleteReview,
+  exportProductsCsv,
   getProductById,
   getProducts,
   updateProduct,
@@ -20,6 +21,7 @@ const productFiles = upload.fields([
 ]);
 
 router.get("/", getProducts);
+router.get("/exportcsv", authMiddleware, exportProductsCsv);
 router.post("/", authMiddleware, checkPermission(PERMISSIONS.PRODUCT_CREATE), productFiles, createProduct);
 
 router.post("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.PRODUCT_DELETE), handleFormData, bulkDeleteProducts);

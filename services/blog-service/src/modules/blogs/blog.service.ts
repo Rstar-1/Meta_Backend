@@ -12,30 +12,42 @@ import {
   bulkFilter,
   cache,
   CREATOR_POPULATE,
+  csvCategoryLabel,
+  csvDateValue,
+  csvUserLabel,
   exactCi,
+  extractExportRows,
   identifierFilter,
   isObjectId,
   isPermanent,
   logger,
+  mergeScopeFilter,
   pagedResult,
   parseList,
   readBulkIds,
   readPagination,
   resolveUserObjectId,
   resolveVendorField,
+  resolveVendorScopeFilter,
   searchFilter,
   str,
   toBool,
+  toCsv,
+  type CsvColumn,
   type Filter,
 } from "../../../../../shared/utils";
 import type { BlogBody, BlogListQuery } from "./blog.types";
 
 const CACHE_NS = "blogs";
 
-const POPULATE = [
+const LIST_POPULATE = [
   { path: "categoryId", select: "id categoryName count" },
   { path: "createdBy", select: CREATOR_POPULATE },
   { path: "vendorBy", select: CREATOR_POPULATE },
+];
+
+const POPULATE = [
+  ...LIST_POPULATE,
   { path: "reviews.createdBy", select: CREATOR_POPULATE },
 ];
 
@@ -72,12 +84,15 @@ export const createBlog = async (data: BlogBody, createdBy?: string) => {
   if (!blogName) throw AppError.badRequest("Blog name is required");
   if (!description) throw AppError.badRequest("Blog description is required");
 
-  const categoryId = await resolveCategoryId(data.categoryId);
   const id = str(data.id);
-  if (id && (await Blog.exists({ id }))) throw AppError.conflict(`Blog with ID ${id} already exists`);
+  const [categoryId, existingId, creatorId, vendorById] = await Promise.all([
+    resolveCategoryId(data.categoryId),
+    id ? Blog.exists({ id }) : Promise.resolve(null),
+    resolveUserObjectId(createdBy),
+    resolveVendorField(data),
+  ]);
+  if (existingId) throw AppError.conflict(`Blog with ID ${id} already exists`);
 
-  const creatorId = await resolveUserObjectId(createdBy);
-  const vendorById = await resolveVendorField(data);
   const blog = await Blog.create({
     ...(id ? { id } : {}),
     categoryId,
@@ -112,18 +127,23 @@ export const getBlogs = async (query: BlogListQuery = {}) => {
     ...searchFilter(query.search, ["id", "blogName", "description", "shortDesc"]),
   };
 
+  const [vendorScope, catDoc] = await Promise.all([
+    resolveVendorScopeFilter(query),
+    query.categoryId && !isObjectId(query.categoryId)
+      ? BlogCategory.findOne({ id: query.categoryId }).select("_id").lean()
+      : Promise.resolve(null),
+  ]);
+  mergeScopeFilter(filter, vendorScope);
+
   if (query.categoryId) {
-    if (isObjectId(query.categoryId)) {
-      filter.categoryId = new mongoose.Types.ObjectId(query.categoryId);
-    } else {
-      const cat = await BlogCategory.findOne({ id: query.categoryId }).select("_id").lean();
-      filter.categoryId = cat?._id ?? new mongoose.Types.ObjectId();
-    }
+    filter.categoryId = isObjectId(query.categoryId)
+      ? new mongoose.Types.ObjectId(query.categoryId)
+      : (catDoc?._id ?? new mongoose.Types.ObjectId());
   }
 
   const paging = readPagination(query, 20, true);
   const [blogs, total] = await Promise.all([
-    Blog.find(filter).populate(POPULATE).sort({ createdAt: -1 }).skip(paging.skip).limit(paging.limit),
+    Blog.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 }).skip(paging.skip).limit(paging.limit).lean(),
     Blog.countDocuments(filter),
   ]);
 
@@ -267,4 +287,23 @@ export const deleteReview = async (identifier: string, reviewId: string) => {
   await blog.save();
   cache.invalidate(CACHE_NS);
   return { deleted: true, message: "Review deleted successfully" };
+};
+
+const BLOG_CSV_COLUMNS: CsvColumn[] = [
+  { header: "ID", value: (r) => r.id || r._id || "" },
+  { header: "Blog Title", value: (r) => r.blogName || "" },
+  { header: "Category", value: (r) => csvCategoryLabel(r.categoryId) },
+  { header: "Short Description", value: (r) => r.shortDesc || "" },
+  { header: "Read Time", value: (r) => r.readTime || "" },
+  { header: "Tags", value: (r) => r.badges || [] },
+  { header: "Vendor", value: (r) => csvUserLabel(r.vendorBy) },
+  { header: "Created By", value: (r) => csvUserLabel(r.createdBy) },
+  { header: "Active", value: (r) => (r.isActive ? "Yes" : "No") },
+  { header: "Deleted", value: (r) => (r.isDeleted ? "Yes" : "No") },
+  { header: "Created At", value: (r) => csvDateValue(r.createdAt) },
+];
+
+export const exportBlogsCsv = async (query: BlogListQuery = {}) => {
+  const result = await getBlogs({ ...query, page: 1, limit: "all" } as BlogListQuery);
+  return toCsv(extractExportRows(result, "blogs", query), BLOG_CSV_COLUMNS);
 };

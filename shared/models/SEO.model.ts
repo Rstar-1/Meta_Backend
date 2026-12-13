@@ -1,5 +1,5 @@
 import { Schema, model, type InferSchemaType } from "mongoose";
-import { aliasVirtual, applySequentialId, withVirtuals } from "../utils/helpers";
+import { aliasVirtual, applyListIndexes, applySequentialId, withVirtuals } from "../utils/helpers";
 
 export const SEO_TYPES = ["website", "article", "product", "business"] as const;
 export type SeoType = (typeof SEO_TYPES)[number];
@@ -35,6 +35,7 @@ const seoSchema = new Schema(
 
 aliasVirtual(seoSchema, "VendorBy", "vendorBy");
 applySequentialId(seoSchema, "SEO", "seos");
+applyListIndexes(seoSchema);
 
 seoSchema.pre("validate", function () {
   if (!this.page && this.name) this.page = this.name;
