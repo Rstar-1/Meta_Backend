@@ -25,6 +25,7 @@ const socialService = require("../dist/services/social-service/src/modules/socia
 const authService = require("../dist/services/auth-service/src/modules/auth/auth.service.js");
 const userService = require("../dist/services/user-service/src/modules/users/user.service.js");
 const { computeReadTime } = require("../dist/services/blog-service/src/modules/blogs/blog.service.js");
+const reviewService = require("../dist/services/product-service/src/modules/reviews/review.service.js");
 
 test("shared exports expected models including Ecom_api catalog, blog, and SEO models", () => {
   assert.ok(shared.models.Role);
@@ -982,4 +983,95 @@ test("youtubeService uploads videos via resumable upload, refreshes 401 token, a
       ),
     (err) => err.statusCode === 400 && /does not have a YouTube channel yet/i.test(err.message)
   );
+});
+
+test("review.service aggregates, filters, creates, updates, and deletes product and blog reviews", async (t) => {
+  const { Product, Blog } = shared.models;
+  const vendorOid = "6b178df9f62d219288f93100";
+
+  const productDoc = {
+    _id: "6b178df9f62d219288f93101",
+    id: "PROD-001",
+    productName: "Strip Curtain",
+    image: "/img/prod.jpg",
+    vendorBy: { _id: vendorOid, fullname: "Vendor One" },
+    reviews: [
+      {
+        _id: "6b178df9f62d219288f93201",
+        id: "REV-001",
+        comment: "Solid quality",
+        rating: 5,
+        isActive: true,
+        isDeleted: false,
+        createdBy: { _id: "6b178df9f62d219288f93102", fullname: "Buyer A" },
+        createdAt: new Date("2026-12-10T10:00:00Z"),
+      },
+    ],
+    async populate() { return this; },
+    async save() { return this; },
+  };
+
+  const blogDoc = {
+    _id: "6b178df9f62d219288f93105",
+    id: "BLOG-001",
+    blogName: "Vinyl Care Guide",
+    image: "/img/blog.jpg",
+    vendorBy: { _id: vendorOid, fullname: "Vendor One" },
+    reviews: [
+      {
+        _id: "6b178df9f62d219288f93202",
+        id: "BREW-001",
+        comment: "Helpful guide",
+        rating: 4,
+        isActive: true,
+        isDeleted: false,
+        createdBy: { _id: "6b178df9f62d219288f93103", fullname: "Reader B" },
+        createdAt: new Date("2026-12-11T10:00:00Z"),
+      },
+    ],
+    async populate() { return this; },
+    async save() { return this; },
+  };
+
+  t.mock.method(Product, "find", () => ({
+    populate() { return this; },
+    lean: async () => [productDoc],
+  }));
+  t.mock.method(Blog, "find", () => ({
+    populate() { return this; },
+    lean: async () => [blogDoc],
+  }));
+
+  const paged = await reviewService.getReviews({ page: "1", limit: "1", isDeleted: "false", vendorBy: vendorOid });
+  assert.equal(paged.total, 2);
+  assert.equal(paged.reviews.length, 1);
+  assert.equal(paged.reviews[0].id, "BREW-001");
+  assert.equal(paged.reviews[0].itemName, "Vinyl Care Guide");
+
+  const unpaged = await reviewService.getReviews({ type: "product", vendorBy: vendorOid });
+  assert.equal(Array.isArray(unpaged), true);
+  assert.equal(unpaged.length, 1);
+  assert.equal(unpaged[0].ratingDisplay, "5/5");
+
+  t.mock.method(Product, "findOne", async () => productDoc);
+  const created = await reviewService.createReview({
+    productId: "PROD-001",
+    rating: 4,
+    comment: "Fast delivery",
+  });
+  assert.equal(created.rating, 4);
+  assert.equal(created.comment, "Fast delivery");
+  assert.equal(productDoc.reviews.length, 2);
+
+  const updated = await reviewService.updateReview(created.id, { rating: 5, comment: "Updated comment" });
+  assert.equal(updated.rating, 5);
+  assert.equal(updated.comment, "Updated comment");
+
+  const softDeleted = await reviewService.deleteReview(created.id, false);
+  assert.equal(softDeleted.permanent, false);
+  assert.equal(productDoc.reviews[1].isDeleted, true);
+
+  const hardDeleted = await reviewService.deleteReview(created.id, false);
+  assert.equal(hardDeleted.permanent, true);
+  assert.equal(productDoc.reviews.length, 1);
 });

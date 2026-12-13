@@ -35,27 +35,29 @@ export const uploadFileToGitHub = async (
       return null;
     }
 
-    const cleanFilename = file.filename || `${Date.now()}-${file.originalname.replace(/\s+/g, "_")}`;
+    const cleanFilename = file.filename || `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${file.originalname.replace(/\s+/g, "_")}`;
     const targetPath = folder ? `${folder}/${cleanFilename}` : cleanFilename;
     const base64Content = buffer.toString("base64");
     const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${targetPath}`;
 
     let sha: string | undefined;
-    try {
-      const checkRes = await fetch(`${apiUrl}?ref=${branch}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/vnd.github.v3+json",
-          "User-Agent": "Ecom-Api-Image-Uploader",
-        },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (checkRes.ok) {
-        const existingData = (await checkRes.json()) as { sha?: string };
-        sha = existingData?.sha;
+    if (file.filename) {
+      try {
+        const checkRes = await fetch(`${apiUrl}?ref=${branch}`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/vnd.github.v3+json",
+            "User-Agent": "Ecom-Api-Image-Uploader",
+          },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (checkRes.ok) {
+          const existingData = (await checkRes.json()) as { sha?: string };
+          sha = existingData?.sha;
+        }
+      } catch {
+        /* ignore not found */
       }
-    } catch {
-      /* ignore not found */
     }
 
     const putRes = await fetch(apiUrl, {
@@ -127,7 +129,7 @@ export const uploadBase64ToGitHub = async (
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .slice(0, 30) || "img";
-  const filename = `${Date.now()}-${cleanPrefix}.${ext}`;
+  const filename = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${cleanPrefix}.${ext}`;
 
   if (!token) {
     logger.warn("⚠️ GITHUB_TOKEN is not configured in env/dev.env. Cannot upload base64 image to GitHub.");

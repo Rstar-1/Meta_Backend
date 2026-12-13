@@ -35,6 +35,7 @@ router.use("/api/blog-categories", blogProxy);
 router.use("/api/products", productProxy);
 router.use("/api/categories", productProxy);
 router.use("/api/product-categories", productProxy);
+router.use("/api/reviews", productProxy);
 router.use("/api/seo", seoProxy);
 router.use("/api/locations", locationProxy);
 router.use("/api/notifications", notificationProxy);

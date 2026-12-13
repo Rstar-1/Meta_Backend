@@ -63,27 +63,46 @@ export const resolveBase64Images = async (
 ): Promise<void> => {
   try {
     if (req.body && typeof req.body === "object") {
-      const name = String(req.body.name || "img");
+      const name = String(req.body.name || req.body.productName || req.body.blogName || "img");
+      const tasks: Promise<void>[] = [];
 
       if (typeof req.body.image === "string" && req.body.image.startsWith("data:image/")) {
-        req.body.image = await uploadBase64ToGitHub(req.body.image, name);
+        const rawImage = req.body.image;
+        tasks.push(
+          uploadBase64ToGitHub(rawImage, name).then((url) => {
+            req.body.image = url;
+          })
+        );
       }
 
       if (Array.isArray(req.body.images)) {
-        req.body.images = await Promise.all(
-          req.body.images.map(async (img: unknown, idx: number) => {
-            if (typeof img === "string" && img.startsWith("data:image/")) {
-              return await uploadBase64ToGitHub(img, `${name}-${idx}`);
-            }
-            return img;
+        const rawImages = req.body.images as unknown[];
+        tasks.push(
+          Promise.all(
+            rawImages.map((img, idx) =>
+              typeof img === "string" && img.startsWith("data:image/")
+                ? uploadBase64ToGitHub(img, `${name}-${idx}`)
+                : Promise.resolve(img)
+            )
+          ).then((urls) => {
+            req.body.images = urls;
           })
         );
       }
 
       for (const field of ["shopPhoto", "gstCertificate", "panCard", "avatar", "bannerImageUrl"]) {
-        if (typeof req.body[field] === "string" && req.body[field].startsWith("data:image/")) {
-          req.body[field] = await uploadBase64ToGitHub(req.body[field], `${name}-${field}`);
+        const rawField = req.body[field];
+        if (typeof rawField === "string" && rawField.startsWith("data:image/")) {
+          tasks.push(
+            uploadBase64ToGitHub(rawField, `${name}-${field}`).then((url) => {
+              req.body[field] = url;
+            })
+          );
         }
+      }
+
+      if (tasks.length) {
+        await Promise.all(tasks);
       }
     }
     next();
