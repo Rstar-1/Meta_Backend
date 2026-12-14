@@ -22,10 +22,13 @@ import {
   isObjectId,
   isPermanent,
   logger,
+  mapCsvRow,
   pagedResult,
   readBulkIds,
   readPagination,
+  resolveCsvVendor,
   resolveUserObjectId,
+  runCsvBulkUpload,
   searchFilter,
   str,
   toBool,
@@ -461,3 +464,40 @@ export const exportLeadsCsv = async (query: LeadListQuery = {}) => {
   const result = await getLeads({ ...query, page: 1, limit: "all" } as LeadListQuery);
   return toCsv(extractExportRows(result, "leads", query), LEAD_CSV_COLUMNS);
 };
+
+const LEAD_CSV_ALIASES: Record<string, string> = {
+  category: "category",
+  leadcategory: "category",
+  name: "name",
+  leadname: "name",
+  fullname: "name",
+  leadfullname: "name",
+  mobile: "mobile",
+  phone: "mobile",
+  mobilenumber: "mobile",
+  email: "email",
+  emailaddress: "email",
+  location: "location",
+  address: "location",
+  city: "location",
+  severity: "severity",
+  description: "description",
+  notes: "description",
+  requirementdetails: "description",
+  desc: "description",
+  quantity: "quantity",
+  vendorby: "vendorBy",
+  vendor: "vendorBy",
+  isactive: "isActive",
+  active: "isActive",
+  status: "isActive",
+};
+
+export const bulkUploadLeadsCsv = (rows: Record<string, unknown>[], createdBy?: string) =>
+  runCsvBulkUpload(rows, async (raw) => {
+    const mapped = mapCsvRow(raw, LEAD_CSV_ALIASES);
+    delete mapped.id;
+    delete mapped.ID;
+    if (mapped.vendorBy) mapped.vendorBy = await resolveCsvVendor(mapped.vendorBy);
+    return createLead(mapped as LeadBody, createdBy);
+  });

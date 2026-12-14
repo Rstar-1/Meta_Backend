@@ -1,6 +1,6 @@
 import { HTTP_STATUS } from "../../../../../shared/constants";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
-import { createCsvExportHandler, getAuthUser, successResponse } from "../../../../../shared/utils";
+import { createCsvBulkUploadHandler, createCsvExportHandler, getAuthUser, successResponse } from "../../../../../shared/utils";
 import type { BlogCategoryBody, BlogCategoryListQuery } from "./blogCategory.types";
 import * as service from "./blogCategory.service";
 import { validateCreateBlogCategory, validateUpdateBlogCategory } from "./blogCategory.validation";
@@ -64,3 +64,4 @@ export const bulkDeleteBlogCategories: ApiHandler<EmptyParams, unknown> = async 
 };
 
 export const exportBlogCategoriesCsv = createCsvExportHandler<BlogCategoryListQuery>("blog-categories.csv", service.exportBlogCategoriesCsv);
+export const bulkUploadBlogCategoriesCsv = createCsvBulkUploadHandler("Blog Category", service.bulkUploadBlogCategoriesCsv);

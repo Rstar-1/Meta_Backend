@@ -163,3 +163,23 @@ export const handleFormData = (req: Request, res: Response, next: NextFunction):
   }
   next();
 };
+
+const csvMulter = multer({
+  storage,
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ok =
+      file.originalname.toLowerCase().endsWith(".csv") ||
+      ["text/csv", "application/csv", "application/vnd.ms-excel", "text/plain"].includes(file.mimetype);
+    if (!ok) return cb(new Error("Only CSV files (.csv) are allowed"));
+    cb(null, true);
+  },
+});
+
+export const uploadCsv: RequestHandler = (req: Request, res: Response, next: NextFunction): void => {
+  if (req.is("multipart/form-data")) {
+    csvMulter.single("file")(req, res, (err: unknown) => next(err));
+    return;
+  }
+  next();
+};

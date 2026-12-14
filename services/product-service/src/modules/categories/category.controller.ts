@@ -1,7 +1,7 @@
 import { HTTP_STATUS } from "../../../../../shared/constants";
 import { fileUrl } from "../../../../../shared/middlewares";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
-import { createCsvExportHandler, getAuthUser, successResponse } from "../../../../../shared/utils";
+import { createCsvBulkUploadHandler, createCsvExportHandler, getAuthUser, successResponse } from "../../../../../shared/utils";
 import type { CategoryBody, CategoryListQuery } from "./category.types";
 import * as service from "./category.service";
 import { validateCreateCategory, validateUpdateCategory } from "./category.validation";
@@ -70,3 +70,4 @@ export const bulkDeleteCategories: ApiHandler<EmptyParams, unknown> = async (req
 };
 
 export const exportCategoriesCsv = createCsvExportHandler<CategoryListQuery>("product-categories.csv", service.exportCategoriesCsv);
+export const bulkUploadCategoriesCsv = createCsvBulkUploadHandler("Product Category", service.bulkUploadCategoriesCsv);

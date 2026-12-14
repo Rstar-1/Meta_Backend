@@ -21,14 +21,17 @@ import {
   isObjectId,
   isPermanent,
   logger,
+  mapCsvRow,
   mergeScopeFilter,
   pagedResult,
   parseList,
   readBulkIds,
   readPagination,
+  resolveCsvVendor,
   resolveUserObjectId,
   resolveVendorField,
   resolveVendorScopeFilter,
+  runCsvBulkUpload,
   searchFilter,
   str,
   toBool,
@@ -307,3 +310,39 @@ export const exportBlogsCsv = async (query: BlogListQuery = {}) => {
   const result = await getBlogs({ ...query, page: 1, limit: "all" } as BlogListQuery);
   return toCsv(extractExportRows(result, "blogs", query), BLOG_CSV_COLUMNS);
 };
+
+const BLOG_CSV_ALIASES: Record<string, string> = {
+  blogname: "blogName",
+  blogtitle: "blogName",
+  title: "blogName",
+  name: "blogName",
+  categoryid: "categoryId",
+  category: "categoryId",
+  blogcategory: "categoryId",
+  description: "description",
+  desc: "description",
+  content: "description",
+  shortdesc: "shortDesc",
+  shortdescription: "shortDesc",
+  summary: "shortDesc",
+  quote: "quote",
+  readtime: "readTime",
+  badges: "badges",
+  tags: "badges",
+  image: "image",
+  vendorby: "vendorBy",
+  vendor: "vendorBy",
+  isactive: "isActive",
+  active: "isActive",
+  status: "isActive",
+};
+
+export const bulkUploadBlogsCsv = (rows: Record<string, unknown>[], createdBy?: string) =>
+  runCsvBulkUpload(rows, async (raw) => {
+    const mapped = mapCsvRow(raw, BLOG_CSV_ALIASES);
+    delete mapped.id;
+    delete mapped.ID;
+    if (!mapped.description && mapped.shortDesc) mapped.description = mapped.shortDesc;
+    if (mapped.vendorBy) mapped.vendorBy = await resolveCsvVendor(mapped.vendorBy);
+    return createBlog(mapped as BlogBody, createdBy);
+  });

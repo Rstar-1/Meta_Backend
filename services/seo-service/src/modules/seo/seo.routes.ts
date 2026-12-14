@@ -1,8 +1,9 @@
 import { Router } from "express";
 import { PERMISSIONS } from "../../../../../shared/constants";
-import { authMiddleware, checkPermission, handleFormData, upload } from "../../../../../shared/middlewares";
+import { authMiddleware, checkPermission, handleFormData, upload, uploadCsv } from "../../../../../shared/middlewares";
 import {
   bulkDeleteSeo,
+  bulkUploadSeoCsv,
   createSeo,
   deleteSeo,
   exportSeoCsv,
@@ -25,6 +26,7 @@ router.get("/page/:page", getSeoByPage);
 
 /* Dashboard */
 router.post("/upload", ...canManage, upload.single("image"), uploadImage);
+router.post("/bulk-upload", ...canManage, uploadCsv, bulkUploadSeoCsv);
 router.post("/bulk-delete", ...canManage, handleFormData, bulkDeleteSeo);
 router.delete("/bulk-delete", ...canManage, handleFormData, bulkDeleteSeo);
 router.post("/", ...canManage, upload.single("image"), createSeo);

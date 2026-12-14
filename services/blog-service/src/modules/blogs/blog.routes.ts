@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { PERMISSIONS } from "../../../../../shared/constants";
-import { authMiddleware, checkPermission, handleFormData, upload } from "../../../../../shared/middlewares";
+import { authMiddleware, checkPermission, handleFormData, upload, uploadCsv } from "../../../../../shared/middlewares";
 import blogCategoryRoutes from "../blog-categories/blogCategory.routes";
 import {
   addReview,
   bulkDeleteBlogs,
+  bulkUploadBlogsCsv,
   createBlog,
   deleteBlog,
   deleteReview,
@@ -23,6 +24,7 @@ router.get("/", getBlogs);
 router.get("/exportcsv", authMiddleware, exportBlogsCsv);
 router.post("/", authMiddleware, checkPermission(PERMISSIONS.BLOG_CREATE), upload.single("image"), createBlog);
 
+router.post("/bulk-upload", authMiddleware, checkPermission(PERMISSIONS.BLOG_CREATE), uploadCsv, bulkUploadBlogsCsv);
 router.post("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.BLOG_DELETE), handleFormData, bulkDeleteBlogs);
 router.delete("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.BLOG_DELETE), handleFormData, bulkDeleteBlogs);
 

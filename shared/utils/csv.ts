@@ -1,8 +1,13 @@
 import type { RequestHandler, Response } from "express";
 import type { ParamsDictionary } from "express-serve-static-core";
+import { HTTP_STATUS } from "../constants";
+import { User } from "../models/User.model";
 import type { AuthUser } from "../types/express";
 import { AppError } from "./AppError";
+import { exactCi, type Filter } from "./helpers";
 import { getAuthUser } from "./request";
+import { successResponse } from "./response";
+import { resolveUserObjectId } from "./role.helpers";
 
 export interface CsvColumn<T = Record<string, unknown>> {
   header: string;
@@ -146,6 +151,175 @@ export const createCsvExportHandler =
       ensureAdminCsvAccess(req);
       const csv = await exporter(req.query);
       sendCsvResponse(res, filename, csv);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+const parseCsvMatrix = (csvText: string): string[][] => {
+  const text = csvText.replace(/^\uFEFF/, "");
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && text[i + 1] === "\n") i += 1;
+      row.push(cell);
+      if (row.some((v) => v.trim() !== "")) rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    if (row.some((v) => v.trim() !== "")) rows.push(row);
+  }
+  return rows;
+};
+
+/** Parses CSV text (including UTF-8 BOM and quoted fields) into keyed row objects. */
+export const parseCsvRecords = (csvText: string): Record<string, string>[] => {
+  const matrix = parseCsvMatrix(csvText);
+  if (matrix.length < 2) return [];
+  const headers = matrix[0]!.map((h) => h.trim());
+  return matrix.slice(1).map((cols) => {
+    const record: Record<string, string> = {};
+    headers.forEach((header, idx) => {
+      if (header) record[header] = (cols[idx] ?? "").trim();
+    });
+    return record;
+  });
+};
+
+/** Normalizes arbitrary CSV/Excel headers via an alias map and converts "Yes"/"No" booleans cleanly. */
+export const mapCsvRow = (
+  raw: Record<string, unknown>,
+  aliasMap: Record<string, string>,
+  booleanKeys: readonly string[] = ["isActive", "stockStatus", "isTrending", "noindex"]
+): Record<string, unknown> => {
+  const mapped: Record<string, unknown> = {};
+  const boolSet = new Set(booleanKeys);
+  for (const [k, v] of Object.entries(raw)) {
+    const norm = k.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const target = aliasMap[norm] || k.trim();
+    if (!target) continue;
+    if (boolSet.has(target) && typeof v === "string") {
+      const low = v.trim().toLowerCase();
+      if (["yes", "true", "1", "active"].includes(low)) mapped[target] = true;
+      else if (["no", "false", "0", "inactive"].includes(low)) mapped[target] = false;
+      else if (low !== "") mapped[target] = v;
+      continue;
+    }
+    mapped[target] = typeof v === "string" ? v.trim() : v;
+  }
+  return mapped;
+};
+
+/** Resolves a vendor reference from CSV (ObjectId, USR ID, email, mobile, or full name). */
+export const resolveCsvVendor = async (rawVendor: unknown): Promise<string | undefined> => {
+  const clean = String(rawVendor ?? "").trim();
+  if (!clean) return undefined;
+  const direct = await resolveUserObjectId(clean);
+  if (direct) return direct;
+  const user = await User.findOne({
+    $or: [{ fullname: exactCi(clean) }, { name: exactCi(clean) }] as Filter[],
+    isDeleted: false,
+  })
+    .select("_id")
+    .lean();
+  return user?._id ? String(user._id) : undefined;
+};
+
+/** Processes parsed CSV rows sequentially (to keep sequential IDs collision-free) and aggregates results. */
+export const runCsvBulkUpload = async <T>(
+  rows: Record<string, unknown>[],
+  createOne: (row: Record<string, unknown>, index: number) => Promise<T>
+) => {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw AppError.badRequest("CSV file is empty or has no data rows");
+  }
+  const items: T[] = [];
+  const errors: Array<{ row: number; message: string }> = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    try {
+      const created = await createOne(rows[i]!, i);
+      items.push(created);
+    } catch (error) {
+      errors.push({
+        row: i + 2,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return {
+    totalRows: rows.length,
+    createdCount: items.length,
+    failedCount: errors.length,
+    items,
+    errors,
+  };
+};
+
+/** Creates an Express POST handler that validates admin role, parses uploaded CSV, and runs the importer. */
+export const createCsvBulkUploadHandler =
+  <T>(
+    label: string,
+    importer: (rows: Record<string, unknown>[], userId?: string) => Promise<{
+      totalRows: number;
+      createdCount: number;
+      failedCount: number;
+      items: T[];
+      errors: Array<{ row: number; message: string }>;
+    }>
+  ): RequestHandler =>
+  async (req, res, next) => {
+    try {
+      ensureAdminCsvAccess(req);
+      let rows: Record<string, unknown>[] = [];
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      if (req.file?.buffer) {
+        rows = parseCsvRecords(req.file.buffer.toString("utf-8"));
+      } else if (typeof body.csv === "string") {
+        rows = parseCsvRecords(body.csv);
+      } else if (Array.isArray(body.rows)) {
+        rows = body.rows.filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object"));
+      }
+      if (!rows.length) {
+        throw AppError.badRequest("Please upload a valid CSV file with a header row and at least one data row");
+      }
+      const result = await importer(rows, getAuthUser(req).id);
+      if (result.createdCount === 0 && result.errors.length > 0) {
+        throw AppError.badRequest(`Bulk upload failed: ${result.errors[0]?.message || "Invalid CSV data"}`);
+      }
+      successResponse(
+        res,
+        result,
+        `${result.createdCount} ${label}(s) uploaded successfully`,
+        HTTP_STATUS.CREATED
+      );
     } catch (error) {
       next(error);
     }

@@ -13,14 +13,17 @@ import {
   identifierFilter,
   isPermanent,
   logger,
+  mapCsvRow,
   mergeScopeFilter,
   pagedResult,
   parseList,
   readBulkIds,
   readPagination,
+  resolveCsvVendor,
   resolveUserObjectId,
   resolveVendorField,
   resolveVendorScopeFilter,
+  runCsvBulkUpload,
   searchFilter,
   str,
   toBool,
@@ -235,3 +238,41 @@ export const exportSeoCsv = async (query: SeoListQuery = {}) => {
   const result = await getSeoList({ ...query, page: 1, limit: "all" } as SeoListQuery);
   return toCsv(extractExportRows(result, "seos", query), SEO_CSV_COLUMNS);
 };
+
+const SEO_CSV_ALIASES: Record<string, string> = {
+  name: "name",
+  identifier: "name",
+  identifierkey: "name",
+  page: "page",
+  pagename: "page",
+  displaypagename: "page",
+  path: "path",
+  url: "path",
+  canonicalurl: "path",
+  type: "type",
+  pagetype: "type",
+  title: "title",
+  metatitle: "title",
+  description: "description",
+  metadescription: "description",
+  desc: "description",
+  keywords: "keywords",
+  targetkeywords: "keywords",
+  noindex: "noindex",
+  robots: "noindex",
+  image: "image",
+  vendorby: "vendorBy",
+  vendor: "vendorBy",
+  isactive: "isActive",
+  active: "isActive",
+  status: "isActive",
+};
+
+export const bulkUploadSeoCsv = (rows: Record<string, unknown>[], createdBy?: string) =>
+  runCsvBulkUpload(rows, async (raw) => {
+    const mapped = mapCsvRow(raw, SEO_CSV_ALIASES);
+    delete mapped.id;
+    delete mapped.ID;
+    if (mapped.vendorBy) mapped.vendorBy = await resolveCsvVendor(mapped.vendorBy);
+    return createSeo(mapped as SeoBody, createdBy);
+  });

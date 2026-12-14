@@ -21,14 +21,17 @@ import {
   isObjectId,
   isPermanent,
   logger,
+  mapCsvRow,
   mergeScopeFilter,
   pagedResult,
   parseList,
   readBulkIds,
   readPagination,
+  resolveCsvVendor,
   resolveUserObjectId,
   resolveVendorField,
   resolveVendorScopeFilter,
+  runCsvBulkUpload,
   searchFilter,
   str,
   toBool,
@@ -338,3 +341,44 @@ export const exportProductsCsv = async (query: ProductListQuery = {}) => {
   const result = await getProducts({ ...query, page: 1, limit: "all" } as ProductListQuery);
   return toCsv(extractExportRows(result, "products", query), PRODUCT_CSV_COLUMNS);
 };
+
+const PRODUCT_CSV_ALIASES: Record<string, string> = {
+  productname: "productName",
+  name: "productName",
+  title: "productName",
+  product: "productName",
+  categoryid: "categoryId",
+  category: "categoryId",
+  productcategory: "categoryId",
+  price: "price",
+  currency: "currency",
+  totalstock: "totalStock",
+  stock: "totalStock",
+  unit: "unit",
+  stockstatus: "stockStatus",
+  instock: "stockStatus",
+  istrending: "isTrending",
+  trending: "isTrending",
+  severity: "severity",
+  description: "description",
+  desc: "description",
+  shortdesc: "shortDesc",
+  shortdescription: "shortDesc",
+  image: "image",
+  badges: "badges",
+  tags: "badges",
+  vendorby: "vendorBy",
+  vendor: "vendorBy",
+  isactive: "isActive",
+  active: "isActive",
+  status: "isActive",
+};
+
+export const bulkUploadProductsCsv = (rows: Record<string, unknown>[], createdBy?: string) =>
+  runCsvBulkUpload(rows, async (raw) => {
+    const mapped = mapCsvRow(raw, PRODUCT_CSV_ALIASES);
+    delete mapped.id;
+    delete mapped.ID;
+    if (mapped.vendorBy) mapped.vendorBy = await resolveCsvVendor(mapped.vendorBy);
+    return createProduct(mapped as ProductBody, createdBy);
+  });

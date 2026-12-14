@@ -13,13 +13,16 @@ import {
   identifierFilter,
   isPermanent,
   logger,
+  mapCsvRow,
   mergeScopeFilter,
   pagedResult,
   readBulkIds,
   readPagination,
+  resolveCsvVendor,
   resolveUserObjectId,
   resolveVendorField,
   resolveVendorScopeFilter,
+  runCsvBulkUpload,
   searchFilter,
   str,
   toBool,
@@ -220,3 +223,24 @@ export const exportBlogCategoriesCsv = async (query: BlogCategoryListQuery = {})
   const result = await getBlogCategories({ ...query, page: 1, limit: "all" } as BlogCategoryListQuery);
   return toCsv(extractExportRows(result, "categories", query), BLOG_CATEGORY_CSV_COLUMNS);
 };
+
+const BLOG_CATEGORY_CSV_ALIASES: Record<string, string> = {
+  categoryname: "categoryName",
+  category: "categoryName",
+  name: "categoryName",
+  title: "categoryName",
+  vendorby: "vendorBy",
+  vendor: "vendorBy",
+  isactive: "isActive",
+  active: "isActive",
+  status: "isActive",
+};
+
+export const bulkUploadBlogCategoriesCsv = (rows: Record<string, unknown>[], createdBy?: string) =>
+  runCsvBulkUpload(rows, async (raw) => {
+    const mapped = mapCsvRow(raw, BLOG_CATEGORY_CSV_ALIASES);
+    delete mapped.id;
+    delete mapped.ID;
+    if (mapped.vendorBy) mapped.vendorBy = await resolveCsvVendor(mapped.vendorBy);
+    return createBlogCategory(mapped as BlogCategoryBody, createdBy);
+  });

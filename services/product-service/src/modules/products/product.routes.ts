@@ -1,9 +1,10 @@
 import { Router } from "express";
 import { PERMISSIONS } from "../../../../../shared/constants";
-import { authMiddleware, checkPermission, handleFormData, upload } from "../../../../../shared/middlewares";
+import { authMiddleware, checkPermission, handleFormData, upload, uploadCsv } from "../../../../../shared/middlewares";
 import {
   addReview,
   bulkDeleteProducts,
+  bulkUploadProductsCsv,
   createProduct,
   deleteProduct,
   deleteReview,
@@ -24,6 +25,7 @@ router.get("/", getProducts);
 router.get("/exportcsv", authMiddleware, exportProductsCsv);
 router.post("/", authMiddleware, checkPermission(PERMISSIONS.PRODUCT_CREATE), productFiles, createProduct);
 
+router.post("/bulk-upload", authMiddleware, checkPermission(PERMISSIONS.PRODUCT_CREATE), uploadCsv, bulkUploadProductsCsv);
 router.post("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.PRODUCT_DELETE), handleFormData, bulkDeleteProducts);
 router.delete("/bulk-delete", authMiddleware, checkPermission(PERMISSIONS.PRODUCT_DELETE), handleFormData, bulkDeleteProducts);
 

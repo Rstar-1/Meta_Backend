@@ -1,6 +1,6 @@
 import { HTTP_STATUS } from "../../../../../shared/constants";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
-import { createCsvExportHandler, resolveUserObjectId, successResponse, toBool } from "../../../../../shared/utils";
+import { createCsvBulkUploadHandler, createCsvExportHandler, resolveUserObjectId, successResponse, toBool } from "../../../../../shared/utils";
 import type { DeleteQuery, LeadBody, LeadListQuery, SeverityBody } from "./lead.types";
 import * as service from "./lead.service";
 import { validateCreateLead, validateUpdateLead } from "./lead.validation";
@@ -81,3 +81,4 @@ export const bulkDeleteLeads: ApiHandler<EmptyParams, unknown> = async (req, res
 };
 
 export const exportLeadsCsv = createCsvExportHandler<LeadListQuery>("leads.csv", service.exportLeadsCsv);
+export const bulkUploadLeadsCsv = createCsvBulkUploadHandler("Lead", service.bulkUploadLeadsCsv);
