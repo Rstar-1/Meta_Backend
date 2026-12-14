@@ -2,8 +2,7 @@ import { Router } from "express";
 import {
   authProxy,
   blogProxy,
-  githubProxy,
-  hostingerProxy,
+  builderProxy,
   hrProxy,
   leadsProxy,
   locationProxy,
@@ -26,9 +25,10 @@ router.use("/api/roles", roleProxy);
 router.use("/api/auth", authProxy);
 router.use("/api/users", userProxy);
 router.use("/api/leads", leadsProxy);
-router.use("/api/hostinger", hostingerProxy);
+router.use("/api/hostinger", builderProxy);
 router.use("/api/projects", projectProxy);
-router.use("/api/github", githubProxy);
+router.use("/api/github", builderProxy);
+router.use("/api/builder", builderProxy);
 router.use("/api/social", socialProxy);
 router.use("/api/blogs", blogProxy);
 router.use("/api/blog-categories", blogProxy);

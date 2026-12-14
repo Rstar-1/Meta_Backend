@@ -7,13 +7,13 @@ const app = express();
 configureApp(app);
 
 app.get("/", (_req, res) => {
-  res.json({ success: true, service: "github-service", message: "GitHub service running 🚀" });
+  res.json({ success: true, service: "builder-service", message: "Builder service running 🚀" });
 });
 
 app.get("/health", (_req, res) => {
   res.json({
     success: true,
-    service: "github-service",
+    service: "builder-service",
     status: "ok",
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),

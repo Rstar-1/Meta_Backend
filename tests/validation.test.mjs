@@ -23,7 +23,7 @@ const {
   validateVpsIdParam,
   validateVpsAction,
   validateDnsUpdateBody,
-} = require("../dist/services/hostinger-service/src/modules/hostinger/hostinger.validation.js");
+} = require("../dist/services/builder-service/src/modules/hostinger/hostinger.validation.js");
 const {
   validateCreateProject,
   validateUpdateProject,
@@ -34,7 +34,7 @@ const {
   validateOwnerParam,
   validateRepoParam,
   parsePerPage,
-} = require("../dist/services/github-service/src/modules/github/github.validation.js");
+} = require("../dist/services/builder-service/src/modules/github/github.validation.js");
 const {
   validatePlatformParam,
   normalizeContentType,

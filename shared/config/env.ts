@@ -22,9 +22,8 @@ export interface Env {
   readonly AUTH_SERVICE_PORT: number;
   readonly USER_SERVICE_PORT: number;
   readonly LEADS_SERVICE_PORT: number;
-  readonly HOSTINGER_SERVICE_PORT: number;
+  readonly BUILDER_SERVICE_PORT: number;
   readonly PROJECT_SERVICE_PORT: number;
-  readonly GITHUB_SERVICE_PORT: number;
   readonly SOCIAL_SERVICE_PORT: number;
   readonly BLOG_SERVICE_PORT: number;
   readonly PRODUCT_SERVICE_PORT: number;
@@ -37,9 +36,8 @@ export interface Env {
   readonly AUTH_SERVICE_URL: string;
   readonly USER_SERVICE_URL: string;
   readonly LEADS_SERVICE_URL: string;
-  readonly HOSTINGER_SERVICE_URL: string;
+  readonly BUILDER_SERVICE_URL: string;
   readonly PROJECT_SERVICE_URL: string;
-  readonly GITHUB_SERVICE_URL: string;
   readonly SOCIAL_SERVICE_URL: string;
   readonly BLOG_SERVICE_URL: string;
   readonly PRODUCT_SERVICE_URL: string;
@@ -78,9 +76,8 @@ export const ENV: Env = Object.freeze({
   AUTH_SERVICE_PORT: toNumber("AUTH_SERVICE_PORT", 8002),
   USER_SERVICE_PORT: toNumber("USER_SERVICE_PORT", 8003),
   LEADS_SERVICE_PORT: toNumber("LEADS_SERVICE_PORT", 8004),
-  HOSTINGER_SERVICE_PORT: toNumber("HOSTINGER_SERVICE_PORT", 8006),
+  BUILDER_SERVICE_PORT: toNumber("BUILDER_SERVICE_PORT", 8017),
   PROJECT_SERVICE_PORT: toNumber("PROJECT_SERVICE_PORT", 8007),
-  GITHUB_SERVICE_PORT: toNumber("GITHUB_SERVICE_PORT", 8008),
   SOCIAL_SERVICE_PORT: toNumber("SOCIAL_SERVICE_PORT", 8009),
   BLOG_SERVICE_PORT: toNumber("BLOG_SERVICE_PORT", 8010),
   PRODUCT_SERVICE_PORT: toNumber("PRODUCT_SERVICE_PORT", 8011),
@@ -93,9 +90,8 @@ export const ENV: Env = Object.freeze({
   AUTH_SERVICE_URL: optional("AUTH_SERVICE_URL") ?? `http://localhost:${toNumber("AUTH_SERVICE_PORT", 8002)}`,
   USER_SERVICE_URL: optional("USER_SERVICE_URL") ?? `http://localhost:${toNumber("USER_SERVICE_PORT", 8003)}`,
   LEADS_SERVICE_URL: optional("LEADS_SERVICE_URL") ?? `http://localhost:${toNumber("LEADS_SERVICE_PORT", 8004)}`,
-  HOSTINGER_SERVICE_URL: optional("HOSTINGER_SERVICE_URL") ?? `http://localhost:${toNumber("HOSTINGER_SERVICE_PORT", 8006)}`,
+  BUILDER_SERVICE_URL: optional("BUILDER_SERVICE_URL") ?? `http://localhost:${toNumber("BUILDER_SERVICE_PORT", 8017)}`,
   PROJECT_SERVICE_URL: optional("PROJECT_SERVICE_URL") ?? `http://localhost:${toNumber("PROJECT_SERVICE_PORT", 8007)}`,
-  GITHUB_SERVICE_URL: optional("GITHUB_SERVICE_URL") ?? `http://localhost:${toNumber("GITHUB_SERVICE_PORT", 8008)}`,
   SOCIAL_SERVICE_URL: optional("SOCIAL_SERVICE_URL") ?? `http://localhost:${toNumber("SOCIAL_SERVICE_PORT", 8009)}`,
   BLOG_SERVICE_URL: optional("BLOG_SERVICE_URL") ?? `http://localhost:${toNumber("BLOG_SERVICE_PORT", 8010)}`,
   PRODUCT_SERVICE_URL: optional("PRODUCT_SERVICE_URL") ?? `http://localhost:${toNumber("PRODUCT_SERVICE_PORT", 8011)}`,

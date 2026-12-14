@@ -100,19 +100,19 @@ services:
     volumes:
       - ../logs:/app/logs
 
-  hostinger-service:
+  builder-service:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    container_name: meta-backend-hostinger
+    container_name: meta-backend-builder
     restart: unless-stopped
     env_file:
       - ../env/dev.env
     environment:
-      HOSTINGER_SERVICE_PORT: 8006
-    command: ["node", "dist/services/hostinger-service/server.js"]
+      BUILDER_SERVICE_PORT: 8017
+    command: ["node", "dist/services/builder-service/server.js"]
     ports:
-      - "8006:8006"
+      - "8017:8017"
     volumes:
       - ../logs:/app/logs
 
@@ -128,7 +128,7 @@ services:
       - user-service
       - leads-service
       - logs-service
-      - hostinger-service
+      - builder-service
     env_file:
       - ../env/dev.env
     environment:
@@ -138,7 +138,7 @@ services:
       USER_SERVICE_URL: http://user-service:8003
       LEADS_SERVICE_URL: http://leads-service:8004
       LOGS_SERVICE_URL: http://logs-service:8005
-      HOSTINGER_SERVICE_URL: http://hostinger-service:8006
+      BUILDER_SERVICE_URL: http://builder-service:8017
     command: ["node", "dist/gateway/server.js"]
     ports:
       - "5000:5000"
