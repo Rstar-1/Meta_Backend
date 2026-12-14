@@ -1,6 +1,7 @@
 import type { ParamsDictionary } from "express-serve-static-core";
 import { HTTP_STATUS } from "../../../../../shared/constants";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
+import { fileUrl } from "../../../../../shared/middlewares";
 import { str, successResponse, toBool } from "../../../../../shared/utils";
 import type {
   ApproveSocialPostBody,
@@ -159,10 +160,58 @@ export const saveCredentials: ApiHandler<EmptyParams, SaveSocialCredentialsBody>
   }
 };
 
+const collectUploadedUrls = (req: {
+  file?: Express.Multer.File;
+  files?: Express.Multer.File[] | Record<string, Express.Multer.File[]>;
+}): string[] => {
+  const list: Express.Multer.File[] = [];
+  if (req.file) list.push(req.file);
+  if (Array.isArray(req.files)) {
+    list.push(...req.files);
+  } else if (req.files && typeof req.files === "object") {
+    for (const key of Object.keys(req.files)) {
+      const group = req.files[key];
+      if (Array.isArray(group)) list.push(...group);
+    }
+  }
+  return list
+    .map((f) => {
+      const remote = fileUrl(f);
+      if (remote) return remote;
+      if (f.buffer && f.mimetype) {
+        return `data:${f.mimetype};base64,${f.buffer.toString("base64")}`;
+      }
+      return "";
+    })
+    .filter(Boolean);
+};
+
+const attachUploadedMedia = (req: {
+  file?: Express.Multer.File;
+  files?: Express.Multer.File[] | Record<string, Express.Multer.File[]>;
+  body?: CreateSocialPostBody;
+}): CreateSocialPostBody => {
+  const body = { ...(req.body ?? {}) };
+  const uploaded = collectUploadedUrls(req);
+  if (uploaded.length > 0) {
+    const existing = Array.isArray(body.mediaUrls)
+      ? body.mediaUrls.map((u) => str(u)).filter(Boolean)
+      : str(body.mediaUrls)
+          .split(",")
+          .map((u) => u.trim())
+          .filter(Boolean);
+    const merged = Array.from(new Set([...uploaded, ...existing]));
+    if (!str(body.mediaUrl)) body.mediaUrl = merged[0] || "";
+    body.mediaUrls = merged;
+  }
+  return body;
+};
+
 export const createPost: ApiHandler<EmptyParams, CreateSocialPostBody> = async (req, res, next) => {
   try {
-    const creator = req.body?.createdBy || req.body?.userId || req.user?.id;
-    const data = await service.createSocialPost(req.body ?? {}, creator, readOverrides(req));
+    const body = attachUploadedMedia(req);
+    const creator = body.createdBy || body.userId || req.user?.id;
+    const data = await service.createSocialPost(body, creator, readOverrides(req));
     successResponse(res, data, "Social post created", HTTP_STATUS.CREATED);
   } catch (error) {
     next(error);
@@ -180,7 +229,8 @@ export const getPosts: ApiHandler<EmptyParams, never, SocialPostListQuery> = asy
 
 export const updatePost: ApiHandler<IdParams, CreateSocialPostBody> = async (req, res, next) => {
   try {
-    const data = await service.updateSocialPost(req.params.id, req.body ?? {});
+    const body = attachUploadedMedia(req);
+    const data = await service.updateSocialPost(req.params.id, body);
     successResponse(res, data, "Social post updated");
   } catch (error) {
     next(error);

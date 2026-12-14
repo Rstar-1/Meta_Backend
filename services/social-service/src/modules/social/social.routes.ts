@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { PERMISSIONS } from "../../../../../shared/constants";
-import { authMiddleware, checkPermission, handleFormData } from "../../../../../shared/middlewares";
+import { authMiddleware, checkPermission, uploadSocialMedia } from "../../../../../shared/middlewares";
 import {
   approvePost,
   createPost,
@@ -40,9 +40,9 @@ router.post("/credentials", checkPermission(PERMISSIONS.SOCIAL_CREATE), saveCred
 router.post("/ai/generate", checkPermission(PERMISSIONS.SOCIAL_CREATE), generateAiContent);
 
 router.get("/posts", checkPermission(PERMISSIONS.SOCIAL_VIEW), getPosts);
-router.post("/posts", checkPermission(PERMISSIONS.SOCIAL_CREATE), handleFormData, createPost);
-router.put("/posts/:id", checkPermission(PERMISSIONS.SOCIAL_CREATE), handleFormData, updatePost);
-router.patch("/posts/:id", checkPermission(PERMISSIONS.SOCIAL_CREATE), handleFormData, updatePost);
+router.post("/posts", checkPermission(PERMISSIONS.SOCIAL_CREATE), uploadSocialMedia, createPost);
+router.put("/posts/:id", checkPermission(PERMISSIONS.SOCIAL_CREATE), uploadSocialMedia, updatePost);
+router.patch("/posts/:id", checkPermission(PERMISSIONS.SOCIAL_CREATE), uploadSocialMedia, updatePost);
 router.post("/posts/:id/approve", checkPermission(PERMISSIONS.SOCIAL_APPROVE), approvePost);
 router.post("/posts/:id/publish", checkPermission(PERMISSIONS.SOCIAL_PUBLISH), publishPost);
 router.delete("/posts/:id", checkPermission(PERMISSIONS.SOCIAL_DELETE), deletePost);

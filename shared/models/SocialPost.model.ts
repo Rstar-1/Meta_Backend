@@ -98,9 +98,9 @@ const socialPostSchema = new Schema(
     externalUrl: { type: String, default: "", trim: true },
     metrics: { type: socialMetricsSchema, default: () => ({}) },
     lastError: { type: String, default: "", trim: true },
-    createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
     isActive: { type: Boolean, default: true },
     isDeleted: { type: Boolean, default: false },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, versionKey: "__v" }
 );

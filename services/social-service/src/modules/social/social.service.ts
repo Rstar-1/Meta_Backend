@@ -7,7 +7,6 @@ import {
   SocialConnection,
   SocialPost,
   type SocialPostDocument,
-  User,
 } from "../../../../../shared/models";
 import {
   AppError,
@@ -44,8 +43,6 @@ import {
   validatePlatformParam,
 } from "./social.validation";
 import * as youtubeService from "./youtube.service";
-
-const FALLBACK_CREATOR_ID = "6b0137ed6c60bbb7f740d4c4";
 
 export interface CredentialOverrides {
   youtubeToken?: string;
@@ -873,16 +870,9 @@ export const getOverview = async (overrides: CredentialOverrides = {}) => {
   };
 };
 
-const resolveCreatorObjectId = async (creatorIdentifier?: unknown): Promise<mongoose.Types.ObjectId> => {
+const resolveCreatorObjectId = async (creatorIdentifier?: unknown): Promise<mongoose.Types.ObjectId | null> => {
   const resolved = await resolveUserObjectId(creatorIdentifier);
-  if (resolved) return new mongoose.Types.ObjectId(resolved);
-  try {
-    const fallbackUser = await User.findOne({ isDeleted: false }).select("_id").lean();
-    if (fallbackUser?._id) return new mongoose.Types.ObjectId(String(fallbackUser._id));
-  } catch {
-    /* ignore */
-  }
-  return new mongoose.Types.ObjectId(FALLBACK_CREATOR_ID);
+  return resolved ? new mongoose.Types.ObjectId(resolved) : null;
 };
 
 const findPost = async (identifier: string): Promise<SocialPostDocument> => {
@@ -947,10 +937,13 @@ export const createSocialPost = async (
   const scheduledDate = body.scheduledAt ? new Date(body.scheduledAt) : null;
 
   const isDraft = str(body.status).toLowerCase() === "draft";
-  const isAutoApproved = !isDraft && !requireApproval && publishNow;
+  const isScheduled = !isDraft && Boolean(scheduledDate) && !publishNow && !requireApproval;
+  const isAutoApproved = !isDraft && !requireApproval && (publishNow || isScheduled);
   const initialApproval = isAutoApproved ? "approved" : "pending";
   const initialStatus = isDraft
     ? "draft"
+    : isScheduled
+    ? "scheduled"
     : isAutoApproved
     ? "publishing"
     : "pending_approval";
@@ -971,16 +964,17 @@ export const createSocialPost = async (
     approvalStatus: initialApproval,
     status: initialStatus,
     scheduledAt: scheduledDate,
-    ...(isAutoApproved ? { approvedBy: createdBy, approvedAt: new Date() } : {}),
-    createdBy,
+    ...(isAutoApproved && createdBy ? { approvedBy: createdBy, approvedAt: new Date() } : isAutoApproved ? { approvedAt: new Date() } : {}),
+    createdBy: createdBy ?? null,
     isActive: body.isActive !== undefined ? toBool(body.isActive) : true,
+    isDeleted: body.isDeleted !== undefined ? toBool(body.isDeleted) : false,
   });
 
   cache.invalidate("social_posts");
   logger.info(`SOCIAL_POST_CREATED: ${post.id} (${post.platform}/${post.contentType})`);
   eventBus.publish(DOMAIN_EVENTS.SOCIAL_POST_CREATED, {
     entityId: post.id,
-    actorId: String(createdBy),
+    ...(createdBy ? { actorId: String(createdBy) } : {}),
     metadata: { platform: post.platform, contentType: post.contentType },
   });
 

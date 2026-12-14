@@ -176,6 +176,49 @@ const csvMulter = multer({
   },
 });
 
+const SOCIAL_ALLOWED_TYPES = [
+  ...ALLOWED_TYPES,
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+  "video/x-msvideo",
+  "video/ogg",
+  "video/mpeg",
+];
+
+const socialMulter = multer({
+  storage,
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (!SOCIAL_ALLOWED_TYPES.includes(file.mimetype)) {
+      return cb(new Error("Only images, PDFs, and MP4/WEBM/MOV/AVI/OGG videos are allowed"));
+    }
+    cb(null, true);
+  },
+});
+
+export const uploadSocialMedia: RequestHandler = (req: Request, res: Response, next: NextFunction): void => {
+  if (!req.is("multipart/form-data")) {
+    next();
+    return;
+  }
+  socialMulter.fields([
+    { name: "media", maxCount: 1 },
+    { name: "file", maxCount: 1 },
+    { name: "files", maxCount: 10 },
+    { name: "mediaFiles", maxCount: 10 },
+  ])(req, res, async (err) => {
+    if (err) return next(err);
+    try {
+      await processGitHubUploads(req);
+      await resolveBase64Images(req, res, () => {});
+      next();
+    } catch (e) {
+      next(e);
+    }
+  });
+};
+
 export const uploadCsv: RequestHandler = (req: Request, res: Response, next: NextFunction): void => {
   if (req.is("multipart/form-data")) {
     csvMulter.single("file")(req, res, (err: unknown) => next(err));
