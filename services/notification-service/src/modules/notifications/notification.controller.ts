@@ -2,7 +2,7 @@ import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/ty
 import { getAuthUser, successResponse } from "../../../../../shared/utils";
 import * as service from "./notification.service";
 
-export const getNotifications: ApiHandler<EmptyParams, never, { page?: string; limit?: string }> = async (req, res, next) => {
+export const getNotifications: ApiHandler<EmptyParams, never, { page?: string; limit?: string; unreadOnly?: string }> = async (req, res, next) => {
   try {
     const data = await service.getNotifications(getAuthUser(req), req.query);
     successResponse(res, data, "Notifications fetched");

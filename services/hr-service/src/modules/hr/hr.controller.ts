@@ -61,10 +61,18 @@ export const createHrRouter = (key: "companies" | "employees") => {
     } catch (error) { next(error); }
   };
 
+  const sendOffer: ApiHandler<IdParams> = async (req, res, next) => {
+    try {
+      const data = await service.sendCandidateOffer(req.params.id, (req.body || {}) as Record<string, unknown>);
+      successResponse(res, data, "Offer letter sent");
+    } catch (error) { next(error); }
+  };
+
   router.get("/", list);
   router.post("/bulk-delete", handleFormData, bulkRemove);
   router.delete("/bulk-delete", handleFormData, bulkRemove);
   router.post("/", upload.single("image"), create);
+  if (key === "employees") router.post("/:id/offer-letter", sendOffer);
   router.get("/:id", getById);
   router.put("/:id", upload.single("image"), update);
   router.patch("/:id", upload.single("image"), update);

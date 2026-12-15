@@ -112,20 +112,25 @@ export const getCategories = async (query: CategoryListQuery = {}) => {
     ...baseListFilter(query),
     ...searchFilter(query.search, ["id", "categoryName", "description"]),
   };
+  const isLite = toBool(query.lite);
   const paging = readPagination(query, 10, false);
   const [vendorScope, countMap] = await Promise.all([
     resolveVendorScopeFilter(query),
-    productCountsByCategory(),
+    isLite ? Promise.resolve(new Map<string, number>()) : productCountsByCategory(),
   ]);
   mergeScopeFilter(filter, vendorScope);
 
-  const base = ProductCategory.find(filter).populate(POPULATE).sort({ createdAt: -1 });
+  const base = isLite
+    ? ProductCategory.find(filter).select("id categoryName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
+    : ProductCategory.find(filter).populate(POPULATE).sort({ createdAt: -1 });
   const [categories, total] = await Promise.all([
     (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
     paging.isPaginated ? ProductCategory.countDocuments(filter) : Promise.resolve(0),
   ]);
 
-  const withCounts = categories.map((c) => ({ ...c, count: countMap.get(String(c._id)) ?? c.count ?? 0 }));
+  const withCounts = isLite
+    ? categories
+    : categories.map((c) => ({ ...c, count: countMap.get(String(c._id)) ?? c.count ?? 0 }));
   const result = paging.isPaginated ? pagedResult("categories", withCounts, total, paging) : withCounts;
   cache.set(cacheKey, result);
   return result;

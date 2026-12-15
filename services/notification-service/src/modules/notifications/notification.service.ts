@@ -2,7 +2,7 @@ import mongoose from "mongoose";
 import { ENV } from "../../../../../shared/config/env";
 import { Notification, User } from "../../../../../shared/models";
 import type { AuthUser } from "../../../../../shared/types/express";
-import { AppError, identifierFilter, logger, readPagination, str, type Filter } from "../../../../../shared/utils";
+import { AppError, emitRealtimeEvent, identifierFilter, logger, readPagination, str, toBool, type Filter } from "../../../../../shared/utils";
 
 const ADMIN_ROLES = new Set(["admin", "dev admin", "dev_admin", "devadmin", "developer", "superadmin", "super admin", "super_admin"]);
 
@@ -55,20 +55,19 @@ const formatNotification = <T extends Record<string, unknown>>(n: T, userId: str
   };
 };
 
-export const getNotifications = async (user: AuthUser, query: { page?: unknown; limit?: unknown } = {}) => {
+export const getNotifications = async (user: AuthUser, query: { page?: unknown; limit?: unknown; unreadOnly?: unknown } = {}) => {
   const filter = visibilityFilter(user);
+  const userObjId = mongoose.isValidObjectId(user.id) ? new mongoose.Types.ObjectId(user.id) : null;
+  const unreadFilter: Filter = userObjId ? { ...filter, readBy: { $ne: userObjId } } : filter;
+  const listFilter: Filter = toBool(query.unreadOnly) ? unreadFilter : filter;
   const { limit, skip, page } = readPagination(query, 30, true);
-  const [rows, total] = await Promise.all([
-    Notification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
-    Notification.countDocuments(filter),
+  const [rows, total, unreadCount] = await Promise.all([
+    Notification.find(listFilter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    Notification.countDocuments(listFilter),
+    Notification.countDocuments(unreadFilter),
   ]);
 
   const notifications = rows.map((n) => formatNotification(n as unknown as Record<string, unknown>, String(user.id)));
-  const unreadFilter: Filter = mongoose.isValidObjectId(user.id)
-    ? { ...filter, readBy: { $ne: new mongoose.Types.ObjectId(user.id) } }
-    : filter;
-  const unreadCount = await Notification.countDocuments(unreadFilter);
-
   return { notifications, unreadCount, total, page, limit };
 };
 
@@ -80,6 +79,7 @@ export const markAsRead = async (id: string, user: AuthUser) => {
     { new: true }
   ).lean();
   if (!updated) throw AppError.notFound("Notification not found");
+  void emitRealtimeEvent({ event: "realtime:update", entityType: "Notification", action: "read", targetUserIds: [String(user.id)] });
   return formatNotification(updated as unknown as Record<string, unknown>, String(user.id));
 };
 
@@ -90,6 +90,7 @@ export const markAllAsRead = async (user: AuthUser) => {
     { ...visibilityFilter(user), readBy: { $ne: userObjId } },
     { $addToSet: { readBy: userObjId } }
   );
+  void emitRealtimeEvent({ event: "realtime:update", entityType: "Notification", action: "read_all", targetUserIds: [String(user.id)] });
   return { modifiedCount: res.modifiedCount };
 };
 
@@ -100,6 +101,7 @@ export const clearAll = async (user: AuthUser) => {
     visibilityFilter(user),
     { $addToSet: { readBy: userObjId, clearedBy: userObjId } }
   );
+  void emitRealtimeEvent({ event: "realtime:update", entityType: "Notification", action: "clear_all", targetUserIds: [String(user.id)] });
   return { modifiedCount: res.modifiedCount };
 };
 
@@ -189,6 +191,9 @@ export const respondToAction = async (
   }
 
   logger.info(`NOTIFICATION_ACTION [${notification.id}]: ${notification.actionStatus} by ${adminName}`);
+  const targetIds = [String(user.id), ...(notification.actorId ? [String(notification.actorId)] : [])];
+  void emitRealtimeEvent({ event: "realtime:update", entityType: "Notification", action: notification.actionStatus, targetUserIds: targetIds, targetRoles: ["admin"] });
+  void emitRealtimeEvent({ event: "realtime:update", entityType: notification.entityType, action: "status_changed", targetUserIds: targetIds, targetRoles: ["admin", String(notification.actorRole || "vendor").toLowerCase()] });
   return formatNotification(
     notification.toObject() as unknown as Record<string, unknown> & { actionStatus: string },
     String(user.id)

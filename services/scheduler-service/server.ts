@@ -19,7 +19,7 @@ const start = async (): Promise<void> => {
       void processDueSchedules().catch((err) => {
         logger.warn(`[scheduler-worker] ${err instanceof Error ? err.message : String(err)}`);
       });
-    }, 15000);
+    }, 5000);
     workerTimer.unref();
 
     server = app.listen(SERVICE_ENV.PORT, () => {

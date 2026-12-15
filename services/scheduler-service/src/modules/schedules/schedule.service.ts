@@ -7,6 +7,7 @@ import {
   baseListFilter,
   bulkFilter,
   CREATOR_POPULATE,
+  emitRealtimeEvent,
   exactCi,
   generateToken,
   identifierFilter,
@@ -36,18 +37,28 @@ const readScheduleVendorInput = (data: Record<string, unknown>): Record<string, 
   };
 };
 
-const CATEGORY_TARGETS: Record<string, { url: string; path: string }> = {
-  products: { url: ENV.PRODUCT_SERVICE_URL, path: "/api/products" },
-  product: { url: ENV.PRODUCT_SERVICE_URL, path: "/api/products" },
-  "products category": { url: ENV.PRODUCT_SERVICE_URL, path: "/api/product-categories" },
-  "product category": { url: ENV.PRODUCT_SERVICE_URL, path: "/api/product-categories" },
-  blog: { url: ENV.BLOG_SERVICE_URL, path: "/api/blogs" },
-  blogs: { url: ENV.BLOG_SERVICE_URL, path: "/api/blogs" },
-  "blog category": { url: ENV.BLOG_SERVICE_URL, path: "/api/blog-categories" },
-  "blogs category": { url: ENV.BLOG_SERVICE_URL, path: "/api/blog-categories" },
-  seo: { url: ENV.SEO_SERVICE_URL, path: "/api/seo" },
-  leads: { url: ENV.LEADS_SERVICE_URL, path: "/api/leads" },
-  lead: { url: ENV.LEADS_SERVICE_URL, path: "/api/leads" },
+const CATEGORY_TARGETS: Record<string, { url: string; path: string; entityType: string }> = {
+  products: { url: ENV.PRODUCT_SERVICE_URL, path: "/api/products", entityType: "Product" },
+  product: { url: ENV.PRODUCT_SERVICE_URL, path: "/api/products", entityType: "Product" },
+  "products category": { url: ENV.PRODUCT_SERVICE_URL, path: "/api/product-categories", entityType: "ProductCategory" },
+  "product category": { url: ENV.PRODUCT_SERVICE_URL, path: "/api/product-categories", entityType: "ProductCategory" },
+  blog: { url: ENV.BLOG_SERVICE_URL, path: "/api/blogs", entityType: "Blog" },
+  blogs: { url: ENV.BLOG_SERVICE_URL, path: "/api/blogs", entityType: "Blog" },
+  "blog category": { url: ENV.BLOG_SERVICE_URL, path: "/api/blog-categories", entityType: "BlogCategory" },
+  "blogs category": { url: ENV.BLOG_SERVICE_URL, path: "/api/blog-categories", entityType: "BlogCategory" },
+  seo: { url: ENV.SEO_SERVICE_URL, path: "/api/seo", entityType: "SEO" },
+  leads: { url: ENV.LEADS_SERVICE_URL, path: "/api/leads", entityType: "Lead" },
+  lead: { url: ENV.LEADS_SERVICE_URL, path: "/api/leads", entityType: "Lead" },
+};
+
+const emitScheduleUpdate = (doc: InstanceType<typeof Schedule>, action: string, targetEntityType?: string): void => {
+  const targetUserIds = [doc.createdBy, doc.vendorBy].filter(Boolean).map(String);
+  const targetRoles = ["admin", String(doc.role || "vendor").toLowerCase().trim()];
+  const payload = { id: doc.id, _id: String(doc._id), publishStatus: doc.publishStatus, category: doc.category, publishedEntityId: doc.publishedEntityId };
+  void emitRealtimeEvent({ event: "realtime:update", entityType: "Schedule", action, targetUserIds, targetRoles, data: payload });
+  if (targetEntityType && doc.publishStatus === "Published") {
+    void emitRealtimeEvent({ event: "realtime:update", entityType: targetEntityType, action: "created", targetUserIds, targetRoles, data: payload });
+  }
 };
 
 let workerRunning = false;
@@ -72,6 +83,7 @@ const executePublish = async (doc: InstanceType<typeof Schedule>) => {
     doc.publishedAt = doc.publishedAt || new Date();
     doc.publishError = "";
     await doc.save();
+    emitScheduleUpdate(doc, "published");
     return doc;
   }
 
@@ -109,6 +121,7 @@ const executePublish = async (doc: InstanceType<typeof Schedule>) => {
       doc.publishStatus = "Failed";
       doc.publishError = json.message || `Publish failed with status ${res.status}`;
       await doc.save();
+      emitScheduleUpdate(doc, "publish_failed");
       logger.warn(`SCHEDULE_PUBLISH_FAILED [${doc.id}]: ${doc.publishError}`);
       return doc;
     }
@@ -118,12 +131,14 @@ const executePublish = async (doc: InstanceType<typeof Schedule>) => {
     doc.publishedEntityId = String(json.data?._id || json.data?.id || "");
     doc.publishError = "";
     await doc.save();
+    emitScheduleUpdate(doc, "published", target.entityType);
     logger.info(`SCHEDULE_PUBLISHED [${doc.id}] -> ${target.path} (${doc.publishedEntityId})`);
     return doc;
   } catch (err) {
     doc.publishStatus = "Failed";
     doc.publishError = err instanceof Error ? err.message : String(err);
     await doc.save();
+    emitScheduleUpdate(doc, "publish_failed");
     logger.warn(`SCHEDULE_PUBLISH_ERROR [${doc.id}]: ${doc.publishError}`);
     return doc;
   }
@@ -161,7 +176,7 @@ export const publishScheduleById = async (identifier: string) => {
 };
 
 export const getSchedules = async (query: Record<string, unknown> = {}) => {
-  await processDueSchedules().catch(() => {});
+  void processDueSchedules().catch(() => {});
 
   const filter: Filter = {
     ...baseListFilter(query),
@@ -177,10 +192,15 @@ export const getSchedules = async (query: Record<string, unknown> = {}) => {
     filter.publishStatus = str(query.publishStatus);
   }
 
+  const isLite = toBool(query.lite);
   const paging = readPagination(query, 20, false);
-  const base = Schedule.find(filter)
-    .populate(POPULATE)
-    .sort({ scheduledAt: -1, createdAt: -1 });
+  const base = isLite
+    ? Schedule.find(filter)
+        .select("id title role category priority scheduledAt publishStatus publishedAt isActive isDeleted createdBy vendorBy payload.vendorBy payload.VendorBy")
+        .sort({ scheduledAt: -1, createdAt: -1 })
+    : Schedule.find(filter)
+        .populate(POPULATE)
+        .sort({ scheduledAt: -1, createdAt: -1 });
 
   const [schedules, total] = await Promise.all([
     (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),

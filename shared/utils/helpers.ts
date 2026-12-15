@@ -166,6 +166,7 @@ export interface ListQuery {
   search?: string;
   isDeleted?: string | boolean;
   isActive?: string | boolean;
+  lite?: string | boolean;
   userId?: string;
   createdBy?: string;
   vendorBy?: string;

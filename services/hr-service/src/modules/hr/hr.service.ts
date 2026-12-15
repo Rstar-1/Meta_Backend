@@ -1,5 +1,5 @@
 import type { Model, PopulateOptions } from "mongoose";
-import { Company, Employee } from "../../../../../shared/models";
+import { Company, Employee, RECRUITMENT_STAGES } from "../../../../../shared/models";
 import {
   AppError,
   CREATOR_POPULATE,
@@ -18,19 +18,26 @@ import {
   str,
   toBool,
   toNumber,
+  type Filter,
 } from "../../../../../shared/utils";
 
 const BASE_POPULATE: PopulateOptions[] = [
   { path: "createdBy", select: CREATOR_POPULATE },
   { path: "hrBy", select: CREATOR_POPULATE },
 ];
+const COMPANY_SELECT = "id companyName industry address email phone signatoryName signatoryTitle";
 
 const resolveCompanyId = async (val: unknown) => {
   const s = str(typeof val === "object" && val !== null ? (val as { _id?: unknown; id?: unknown })._id ?? (val as { id?: unknown }).id : val);
-  if (!s) return null;
+  if (!s || s.toLowerCase() === "all") return null;
   if (isObjectId(s)) return s;
   const cmp = await Company.findOne({ id: s, isDeleted: false }).select("_id").lean();
   return cmp?._id ?? null;
+};
+
+const normalizeStage = (val: unknown) => {
+  const clean = str(val).toLowerCase();
+  return RECRUITMENT_STAGES.find((s) => s.toLowerCase() === clean);
 };
 
 interface HrEntityConfig {
@@ -49,15 +56,20 @@ export const HR_ENTITIES: Record<"companies" | "employees", HrEntityConfig> = {
     listKey: "companies",
     label: "Company",
     nameField: "companyName",
-    searchFields: ["id", "companyName", "email", "phone", "website"],
+    searchFields: ["id", "companyName", "industry", "email", "phone", "address", "signatoryName", "website"],
     populate: BASE_POPULATE,
     prepareBody: async (data, isCreate) => {
       const name = str(data.companyName ?? data.name);
       if (isCreate && !name) throw AppError.badRequest("Company name is required");
+      const signatory = data.signatoryName ?? data.authorisedSignatory;
       return {
         ...(name ? { companyName: name } : {}),
+        ...(data.industry !== undefined ? { industry: str(data.industry) } : {}),
         ...(data.email !== undefined ? { email: str(data.email).toLowerCase() } : {}),
         ...(data.phone !== undefined ? { phone: str(data.phone) } : {}),
+        ...(data.address !== undefined ? { address: str(data.address) } : {}),
+        ...(signatory !== undefined ? { signatoryName: str(signatory) } : {}),
+        ...(data.signatoryTitle !== undefined ? { signatoryTitle: str(data.signatoryTitle) } : {}),
         ...(data.website !== undefined ? { website: str(data.website) } : {}),
         ...(data.image !== undefined ? { image: str(data.image) } : {}),
         ...(data.description !== undefined ? { description: str(data.description) } : {}),
@@ -67,23 +79,31 @@ export const HR_ENTITIES: Record<"companies" | "employees", HrEntityConfig> = {
   employees: {
     model: Employee,
     listKey: "employees",
-    label: "Employee",
+    label: "Candidate",
     nameField: "employeeName",
-    searchFields: ["id", "employeeName", "email", "mobile", "department", "designation"],
-    populate: [...BASE_POPULATE, { path: "companyId", select: "id companyName" }],
+    searchFields: ["id", "employeeName", "email", "mobile", "department", "designation", "stage"],
+    populate: [...BASE_POPULATE, { path: "companyId", select: COMPANY_SELECT }],
     prepareBody: async (data, isCreate) => {
-      const name = str(data.employeeName ?? data.fullname ?? data.name);
-      if (isCreate && !name) throw AppError.badRequest("Employee name is required");
+      const name = str(data.employeeName ?? data.fullName ?? data.fullname ?? data.name);
+      if (isCreate && !name) throw AppError.badRequest("Candidate full name is required");
       const hasCompany = data.companyId !== undefined;
       const companyId = hasCompany ? await resolveCompanyId(data.companyId) : undefined;
+      const rawPhone = data.mobile ?? data.phone;
+      const rawPos = data.designation ?? data.position;
+      const rawSal = data.salary ?? data.expectedSalary;
+      const stage = data.stage !== undefined ? normalizeStage(data.stage) : undefined;
+      if (data.stage !== undefined && !stage) throw AppError.badRequest("Invalid recruitment stage");
+
       return {
         ...(name ? { employeeName: name } : {}),
         ...(data.email !== undefined ? { email: str(data.email).toLowerCase() } : {}),
-        ...(data.mobile !== undefined ? { mobile: str(data.mobile) } : {}),
+        ...(rawPhone !== undefined ? { mobile: str(rawPhone) } : {}),
         ...(hasCompany ? { companyId } : {}),
         ...(data.department !== undefined ? { department: str(data.department) } : {}),
-        ...(data.designation !== undefined ? { designation: str(data.designation) } : {}),
-        ...(data.salary !== undefined ? { salary: Math.max(0, toNumber(data.salary)) } : {}),
+        ...(rawPos !== undefined ? { designation: str(rawPos) } : {}),
+        ...(rawSal !== undefined ? { salary: Math.max(0, toNumber(rawSal)) } : {}),
+        ...(stage ? { stage, ...(stage === "Offer Sent" ? { offerSentAt: new Date() } : {}), ...(stage === "Hired" ? { hiredAt: new Date() } : {}) } : {}),
+        ...(data.offerNote !== undefined ? { offerNote: str(data.offerNote) } : {}),
         ...(data.joiningDate !== undefined ? { joiningDate: data.joiningDate ? new Date(String(data.joiningDate)) : null } : {}),
         ...(data.joiningTime !== undefined ? { joiningTime: str(data.joiningTime) } : {}),
         ...(data.image !== undefined ? { image: str(data.image) } : {}),
@@ -94,16 +114,48 @@ export const HR_ENTITIES: Record<"companies" | "employees", HrEntityConfig> = {
 
 export const listHrEntities = async (key: "companies" | "employees", query: Record<string, unknown> = {}) => {
   const cfg = HR_ENTITIES[key];
-  const filter = {
+  const filter: Filter = {
     ...baseListFilter(query),
     ...searchFilter(str(query.search), cfg.searchFields),
   };
-  const paging = readPagination(query, 10, false);
+
+  if (key === "employees") {
+    if (query.companyId && str(query.companyId).toLowerCase() !== "all") {
+      const cid = await resolveCompanyId(query.companyId);
+      if (cid) filter.companyId = cid;
+    }
+    if (query.stage && str(query.stage).toLowerCase() !== "all") {
+      const st = normalizeStage(query.stage);
+      if (st) filter.stage = st;
+    }
+  }
+
+  const paging = readPagination(query, 20, false);
   const base = cfg.model.find(filter).populate(cfg.populate).sort({ createdAt: -1 });
-  const [rows, total] = await Promise.all([
+  const [rawRows, total] = await Promise.all([
     (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
     paging.isPaginated ? cfg.model.countDocuments(filter) : Promise.resolve(0),
   ]);
+
+  let rows = rawRows as Array<Record<string, unknown>>;
+  if (key === "companies" && rows.length) {
+    const counts = await Employee.aggregate<{ _id: unknown; candidateCount: number; hiredCount: number }>([
+      { $match: { isDeleted: false, companyId: { $in: rows.map((r) => r._id) } } },
+      {
+        $group: {
+          _id: "$companyId",
+          candidateCount: { $sum: 1 },
+          hiredCount: { $sum: { $cond: [{ $eq: ["$stage", "Hired"] }, 1, 0] } },
+        },
+      },
+    ]);
+    const statsMap = new Map(counts.map((c) => [String(c._id), c]));
+    rows = rows.map((c) => {
+      const stats = statsMap.get(String(c._id));
+      return { ...c, candidateCount: stats?.candidateCount ?? 0, hiredCount: stats?.hiredCount ?? 0 };
+    });
+  }
+
   return paging.isPaginated ? pagedResult(cfg.listKey, rows, total, paging) : rows;
 };
 
@@ -155,6 +207,20 @@ export const updateHrEntity = async (
 
   await doc.save();
   return doc.populate(cfg.populate);
+};
+
+export const sendCandidateOffer = async (identifier: string, data: Record<string, unknown> = {}) => {
+  const doc = await Employee.findOne(identifierFilter(identifier));
+  if (!doc || doc.isDeleted) throw AppError.notFound("Candidate not found");
+  doc.stage = "Offer Sent";
+  doc.offerSentAt = new Date();
+  if (data.offerNote !== undefined) doc.offerNote = str(data.offerNote);
+  if (data.joiningDate !== undefined) doc.joiningDate = data.joiningDate ? new Date(String(data.joiningDate)) : null;
+  if (data.salary !== undefined || data.expectedSalary !== undefined) {
+    doc.salary = Math.max(0, toNumber(data.salary ?? data.expectedSalary));
+  }
+  await doc.save();
+  return doc.populate(HR_ENTITIES.employees.populate);
 };
 
 export const deleteHrEntity = async (key: "companies" | "employees", identifier: string, permanent = false) => {

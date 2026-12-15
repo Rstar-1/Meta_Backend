@@ -262,12 +262,16 @@ export const getLeads = async (query: LeadListQuery = {}) => {
         }
       }
 
+      const isLite = toBool(query.lite);
       const paging = readPagination(query, 10, true);
-      const base = Lead.find(filter)
-        .populate("createdBy", CREATOR_POPULATE)
-        .populate("vendorBy", CREATOR_POPULATE)
-        .sort({ createdAt: -1 });
+      const base = isLite
+        ? Lead.find(filter).populate("createdBy", CREATOR_POPULATE).sort({ createdAt: -1 })
+        : Lead.find(filter)
+            .populate("createdBy", CREATOR_POPULATE)
+            .populate("vendorBy", CREATOR_POPULATE)
+            .sort({ createdAt: -1 });
 
+      const zero = Promise.resolve(0);
       const categoryScope = filter.category ? { category: filter.category } : {};
       const vendorScope = vendorFilterScope ? vendorFilterScope : {};
       const activeFilter: Filter = {
@@ -315,12 +319,12 @@ export const getLeads = async (query: LeadListQuery = {}) => {
       const [leads, total, active, inactive, trash, high, medium, low] = await Promise.all([
         base.skip(paging.skip).limit(paging.limit).lean(),
         Lead.countDocuments(filter),
-        Lead.countDocuments(activeFilter),
-        Lead.countDocuments(inactiveFilter),
-        Lead.countDocuments(trashFilter),
-        Lead.countDocuments(highFilter),
-        Lead.countDocuments(mediumFilter),
-        Lead.countDocuments(lowFilter),
+        isLite ? zero : Lead.countDocuments(activeFilter),
+        isLite ? zero : Lead.countDocuments(inactiveFilter),
+        isLite ? zero : Lead.countDocuments(trashFilter),
+        isLite ? zero : Lead.countDocuments(highFilter),
+        isLite ? zero : Lead.countDocuments(mediumFilter),
+        isLite ? zero : Lead.countDocuments(lowFilter),
       ]);
 
       const result = pagedResult("leads", leads, total, paging) as Record<string, unknown>;

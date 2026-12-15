@@ -165,8 +165,11 @@ export const getProducts = async (query: ProductListQuery = {}) => {
   if (query.isTrending !== undefined) filter.isTrending = toBool(query.isTrending);
   if (query.stockStatus !== undefined) filter.stockStatus = toBool(query.stockStatus);
 
+  const isLite = toBool(query.lite);
   const paging = readPagination(query, 10, false);
-  const base = Product.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 });
+  const base = isLite
+    ? Product.find(filter).select("id productName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
+    : Product.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 });
   const [products, total] = await Promise.all([
     (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
     paging.isPaginated ? Product.countDocuments(filter) : Promise.resolve(0),

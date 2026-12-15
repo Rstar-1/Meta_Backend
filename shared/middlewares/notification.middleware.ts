@@ -5,6 +5,7 @@ import { Notification } from "../models/Notification.model";
 import { User } from "../models/User.model";
 import { verifyToken } from "../utils/jwt";
 import { logger } from "../utils/logger";
+import { emitRealtimeEvent } from "../utils/realtime";
 
 interface EntityRouteMeta {
   prefix: string;
@@ -202,44 +203,59 @@ const recordAuditNotification = async (params: {
     readBy: actorObjId && !isPendingVendorItem && !isVendorActor ? [actorObjId] : [],
   });
 
+  const targetUserIds: string[] = [];
+  if (actorId) targetUserIds.push(actorId);
+  const targetRoles = new Set<string>(["admin"]);
+
   // Notify target user / owning role assignee (vendor, hr, manager, accountant, user)
-  if (!isVendorActor) {
-    const ownerId =
-      extractRefId(doc.vendorBy) ||
-      extractRefId(doc.hrBy) ||
-      extractRefId(doc.managerBy) ||
-      extractRefId(doc.accountantBy) ||
-      (meta.entityType === "User" ? extractRefId(doc._id) : undefined) ||
-      extractRefId(doc.createdBy);
-    if (ownerId && ownerId !== actorId && mongoose.isValidObjectId(ownerId)) {
-      await Notification.create({
-        actorId: actorObjId,
-        actorName,
-        actorRole,
-        actorAvatar,
-        recipientRole:
-          meta.entityType === "User"
-            ? String(doc.role || "vendor").toLowerCase().trim()
-            : doc.hrBy
-              ? "hr"
-              : doc.managerBy
-                ? "manager"
-                : doc.accountantBy
-                  ? "accountant"
-                  : "vendor",
-        recipientUserId: new mongoose.Types.ObjectId(ownerId),
-        action,
-        actionText: meta.entityType === "User" ? `${verb} ${meta.label}` : `${verb} your ${meta.label}`,
-        entityType: meta.entityType,
-        entityId,
-        targetName,
-        context: action === "status_changed" ? `${meta.label} • Status: ${docActive ? "Active" : "Inactive"}` : `${meta.label} • ${verb}`,
-        servicePath: meta.servicePath,
-        requiresAction: false,
-        actionStatus: "none",
-      });
-    }
+  const ownerId =
+    extractRefId(doc.vendorBy) ||
+    extractRefId(doc.hrBy) ||
+    extractRefId(doc.managerBy) ||
+    extractRefId(doc.accountantBy) ||
+    (meta.entityType === "User" ? extractRefId(doc._id) : undefined) ||
+    extractRefId(doc.createdBy);
+  if (ownerId) targetUserIds.push(ownerId);
+
+  if (!isVendorActor && ownerId && ownerId !== actorId && mongoose.isValidObjectId(ownerId)) {
+    const ownerRole =
+      meta.entityType === "User"
+        ? String(doc.role || "vendor").toLowerCase().trim()
+        : doc.hrBy
+          ? "hr"
+          : doc.managerBy
+            ? "manager"
+            : doc.accountantBy
+              ? "accountant"
+              : "vendor";
+    targetRoles.add(ownerRole);
+    await Notification.create({
+      actorId: actorObjId,
+      actorName,
+      actorRole,
+      actorAvatar,
+      recipientRole: ownerRole,
+      recipientUserId: new mongoose.Types.ObjectId(ownerId),
+      action,
+      actionText: meta.entityType === "User" ? `${verb} ${meta.label}` : `${verb} your ${meta.label}`,
+      entityType: meta.entityType,
+      entityId,
+      targetName,
+      context: action === "status_changed" ? `${meta.label} • Status: ${docActive ? "Active" : "Inactive"}` : `${meta.label} • ${verb}`,
+      servicePath: meta.servicePath,
+      requiresAction: false,
+      actionStatus: "none",
+    });
   }
+
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: meta.entityType,
+    action,
+    targetUserIds,
+    targetRoles: Array.from(targetRoles),
+    data: { entityId, targetName, hasNotification: true },
+  });
 };
 
 /** Records cross-service create, update, delete, and status change notifications after successful mutations. */

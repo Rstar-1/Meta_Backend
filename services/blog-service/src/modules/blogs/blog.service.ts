@@ -144,9 +144,13 @@ export const getBlogs = async (query: BlogListQuery = {}) => {
       : (catDoc?._id ?? new mongoose.Types.ObjectId());
   }
 
+  const isLite = toBool(query.lite);
   const paging = readPagination(query, 20, true);
+  const base = isLite
+    ? Blog.find(filter).select("id blogName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
+    : Blog.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 });
   const [blogs, total] = await Promise.all([
-    Blog.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 }).skip(paging.skip).limit(paging.limit).lean(),
+    base.skip(paging.skip).limit(paging.limit).lean(),
     Blog.countDocuments(filter),
   ]);
 

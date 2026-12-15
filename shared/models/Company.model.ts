@@ -5,8 +5,12 @@ const companySchema = new Schema(
   {
     id: { type: String, required: true, unique: true, trim: true }, // CMP-001
     companyName: { type: String, required: true, trim: true },
-    email: { type: String, default: "", trim: true, lowercase: true },
+    industry: { type: String, default: "", trim: true },
     phone: { type: String, default: "", trim: true },
+    email: { type: String, default: "", trim: true, lowercase: true },
+    address: { type: String, default: "", trim: true },
+    signatoryName: { type: String, default: "", trim: true },
+    signatoryTitle: { type: String, default: "", trim: true },
     website: { type: String, default: "", trim: true },
     image: { type: String, default: "" },
     description: { type: String, default: "", trim: true },
@@ -19,6 +23,7 @@ const companySchema = new Schema(
 );
 
 aliasVirtual(companySchema, "name", "companyName");
+aliasVirtual(companySchema, "authorisedSignatory", "signatoryName");
 aliasVirtual(companySchema, "HrBy", "hrBy");
 applySequentialId(companySchema, "CMP", "companies");
 
