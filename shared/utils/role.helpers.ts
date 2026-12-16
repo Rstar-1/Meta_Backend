@@ -95,6 +95,8 @@ const resolveAssignedField = async (
 
 export const resolveVendorField = (data?: object | null) => resolveAssignedField(data, ["vendorBy", "VendorBy"]);
 export const resolveHrField = (data?: object | null) => resolveAssignedField(data, ["hrBy", "HrBy"]);
+export const resolveManagerField = (data?: object | null) => resolveAssignedField(data, ["managerBy", "ManagerBy"]);
+export const resolveAccountantField = (data?: object | null) => resolveAssignedField(data, ["accountantBy", "AccountantBy"]);
 
 /** Builds a Mongo filter scoping records to an assigned vendor or creator when `vendorBy`/`vendorId`/`vendor` is provided. */
 export const resolveVendorScopeFilter = async (

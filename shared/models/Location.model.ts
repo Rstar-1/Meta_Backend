@@ -15,15 +15,24 @@ const locationSchema = new Schema(
     image: { type: String, default: "" },
     isActive: { type: Boolean, default: true },
     isDeleted: { type: Boolean, default: false },
+    role: { type: String, trim: true, lowercase: true, default: "vendor" },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     vendorBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     hrBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    managerBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    accountantBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   withVirtuals
 );
 
+locationSchema.index({ isDeleted: 1, createdAt: -1 });
+locationSchema.index({ vendorBy: 1, isDeleted: 1 });
+locationSchema.index({ role: 1, isDeleted: 1 });
+
 aliasVirtual(locationSchema, "VendorBy", "vendorBy");
 aliasVirtual(locationSchema, "HrBy", "hrBy");
+aliasVirtual(locationSchema, "ManagerBy", "managerBy");
+aliasVirtual(locationSchema, "AccountantBy", "accountantBy");
 aliasVirtual(locationSchema, "name", "title");
 applySequentialId(locationSchema, "LOC", "locations");
 

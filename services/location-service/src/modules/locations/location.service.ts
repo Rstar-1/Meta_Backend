@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { DOMAIN_EVENTS, eventBus } from "../../../../../shared/events";
 import { Location } from "../../../../../shared/models";
 import {
@@ -6,16 +7,21 @@ import {
   bulkFilter,
   cache,
   CREATOR_POPULATE,
+  emitRealtimeEvent,
   exactCi,
   identifierFilter,
   isPermanent,
   logger,
+  mergeScopeFilter,
   pagedResult,
   readBulkIds,
   readPagination,
+  resolveAccountantField,
   resolveHrField,
+  resolveManagerField,
   resolveUserObjectId,
   resolveVendorField,
+  resolveVendorScopeFilter,
   searchFilter,
   str,
   toBool,
@@ -28,7 +34,40 @@ const POPULATE = [
   { path: "createdBy", select: CREATOR_POPULATE },
   { path: "vendorBy", select: CREATOR_POPULATE },
   { path: "hrBy", select: CREATOR_POPULATE },
+  { path: "managerBy", select: CREATOR_POPULATE },
+  { path: "accountantBy", select: CREATOR_POPULATE },
 ];
+
+const toIdStr = (val: unknown): string => {
+  if (!val) return "";
+  if (typeof val === "object" && val !== null && "_id" in val) return String((val as { _id?: unknown })._id || "");
+  return String(val);
+};
+
+const emitLocationRealtime = (doc: Record<string, unknown>, action: string): void => {
+  const targetUserIds = Array.from(
+    new Set(
+      [doc.createdBy, doc.vendorBy, doc.hrBy, doc.managerBy, doc.accountantBy]
+        .map(toIdStr)
+        .filter(Boolean),
+    ),
+  );
+  const roleName = str(doc.role).toLowerCase();
+  const targetRoles = Array.from(new Set(["admin", ...(roleName ? [roleName] : ["vendor"])]));
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: "Location",
+    action,
+    targetUserIds,
+    targetRoles,
+    data: {
+      id: doc.id,
+      _id: doc._id ? String(doc._id) : undefined,
+      role: roleName || "vendor",
+      isDeleted: Boolean(doc.isDeleted),
+    },
+  });
+};
 
 const INITIAL_LOCATION_SEED = [
   { id: "LOC-001", city: "Paris", title: "Paris: Seine River Sightseeing Evening Cruise with Champagne", address: "Port de la Bourdonnais, Paris", pinLabel: "4.5", mapType: "pill", lat: 48.8602, lng: 2.2932, rating: 4.5, image: "https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=240&q=80" },
@@ -67,9 +106,17 @@ export const seedInitialLocations = async (force = false, createdBy?: string) =>
 export const createLocation = async (data: LocationBody, authUserId?: string) => {
   const title = str(data.title);
   const city = str(data.city) || "Paris";
-  const creatorId = await resolveUserObjectId(str(data.createdBy) || authUserId);
-  const vendorById = await resolveVendorField(data);
-  const hrById = await resolveHrField(data);
+  const [creatorId, vendorById, hrById, managerById, accountantById] = await Promise.all([
+    resolveUserObjectId(str(data.createdBy) || authUserId),
+    resolveVendorField(data),
+    resolveHrField(data),
+    resolveManagerField(data),
+    resolveAccountantField(data),
+  ]);
+
+  const resolvedRole =
+    str(data.role).toLowerCase() ||
+    (hrById ? "hr" : managerById ? "manager" : accountantById ? "accountant" : "vendor");
 
   const location = await Location.create({
     ...(str(data.id) ? { id: str(data.id) } : {}),
@@ -82,47 +129,79 @@ export const createLocation = async (data: LocationBody, authUserId?: string) =>
     rating: data.rating !== undefined && data.rating !== "" ? Number(data.rating) : 4.5,
     mapType: data.mapType === "pill" ? "pill" : "landmark",
     image: str(data.image),
+    role: resolvedRole,
     isActive: data.isActive !== undefined ? toBool(data.isActive) : true,
     isDeleted: data.isDeleted !== undefined ? toBool(data.isDeleted) : false,
     createdBy: creatorId ?? null,
     vendorBy: vendorById ?? null,
     hrBy: hrById ?? null,
+    managerBy: managerById ?? null,
+    accountantBy: accountantById ?? null,
   });
 
+  const populated = await location.populate(POPULATE);
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.LOCATION_CREATED, { entityId: location.id, actorId: creatorId?.toString() });
+  emitLocationRealtime(populated.toJSON() as Record<string, unknown>, "created");
   logger.info(`LOCATION_CREATED: ${location.title} (${location.id})`);
-  return location.populate(POPULATE);
+  return populated;
 };
 
-export const getLocations = async (query: LocationListQuery = {}) => {
-  const cacheKey = cache.makeKey(CACHE_NS, { ...query });
-  const cached = cache.get(cacheKey);
-  if (cached) return cached;
+export const getLocations = async (query: LocationListQuery = {}) =>
+  cache.wrap(CACHE_NS, { ...query }, async () => {
+    const filter: Filter = {
+      ...baseListFilter(query),
+      ...searchFilter(query.search, ["id", "title", "city", "address", "pinLabel"]),
+    };
+    if (query.city) filter.city = exactCi(str(query.city));
+    if (query.role && str(query.role).toLowerCase() !== "all") {
+      filter.role = str(query.role).toLowerCase();
+    }
 
-  const filter: Filter = {
-    ...baseListFilter(query),
-    ...searchFilter(query.search, ["id", "title", "city", "address", "pinLabel"]),
-  };
-  if (query.city) filter.city = exactCi(str(query.city));
+    const [vendorScope, hrId, managerId, accountantId] = await Promise.all([
+      resolveVendorScopeFilter(query),
+      query.hrBy ? resolveUserObjectId(query.hrBy) : Promise.resolve(undefined),
+      query.managerBy ? resolveUserObjectId(query.managerBy) : Promise.resolve(undefined),
+      query.accountantBy ? resolveUserObjectId(query.accountantBy) : Promise.resolve(undefined),
+    ]);
+    mergeScopeFilter(filter, vendorScope);
 
-  const paging = readPagination(query, 50, false);
-  const base = Location.find(filter).populate(POPULATE).sort({ createdAt: -1 });
-  const [locations, total] = await Promise.all([
-    (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
-    paging.isPaginated ? Location.countDocuments(filter) : Promise.resolve(0),
-  ]);
+    const roleScopes: [string, string | undefined, unknown][] = [
+      ["hrBy", hrId, query.hrBy],
+      ["managerBy", managerId, query.managerBy],
+      ["accountantBy", accountantId, query.accountantBy],
+    ];
+    for (const [field, oid, raw] of roleScopes) {
+      if (!raw || str(raw).toLowerCase() === "all") continue;
+      if (!oid) {
+        mergeScopeFilter(filter, { _id: { $in: [] } });
+      } else {
+        const objId = new mongoose.Types.ObjectId(oid);
+        mergeScopeFilter(filter, { $or: [{ [field]: objId }, { [field]: null, createdBy: objId }] });
+      }
+    }
 
-  const result = paging.isPaginated ? pagedResult("locations", locations, total, paging) : locations;
-  cache.set(cacheKey, result);
-  return result;
-};
+    const paging = readPagination(query, 50, false);
+    const base = Location.find(filter).populate(POPULATE).sort({ createdAt: -1 });
+    const [locations, total] = await Promise.all([
+      (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
+      paging.isPaginated ? Location.countDocuments(filter) : Promise.resolve(0),
+    ]);
+
+    return paging.isPaginated ? pagedResult("locations", locations, total, paging) : locations;
+  });
 
 export const getLocationById = async (identifier: string) =>
   (await findLocation(identifier)).populate(POPULATE);
 
 export const updateLocation = async (identifier: string, data: LocationBody) => {
-  const location = await findLocation(identifier);
+  const [location, vendorById, hrById, managerById, accountantById] = await Promise.all([
+    findLocation(identifier),
+    resolveVendorField(data),
+    resolveHrField(data),
+    resolveManagerField(data),
+    resolveAccountantField(data),
+  ]);
 
   if (data.title !== undefined) location.title = str(data.title);
   if (data.city !== undefined) location.city = str(data.city);
@@ -133,27 +212,32 @@ export const updateLocation = async (identifier: string, data: LocationBody) => 
   if (data.rating !== undefined && data.rating !== "") location.rating = Number(data.rating);
   if (data.mapType !== undefined) location.mapType = data.mapType === "pill" ? "pill" : "landmark";
   if (data.image !== undefined) location.image = str(data.image);
-  const vendorById = await resolveVendorField(data);
+  if (data.role !== undefined && str(data.role)) location.role = str(data.role).toLowerCase();
   if (vendorById !== undefined) location.vendorBy = vendorById;
-  const hrById = await resolveHrField(data);
   if (hrById !== undefined) location.hrBy = hrById;
+  if (managerById !== undefined) location.managerBy = managerById;
+  if (accountantById !== undefined) location.accountantBy = accountantById;
   if (data.isActive !== undefined) location.isActive = toBool(data.isActive);
   if (data.isDeleted !== undefined) location.isDeleted = toBool(data.isDeleted);
 
   await location.save();
+  const populated = await location.populate(POPULATE);
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.LOCATION_UPDATED, { entityId: location.id });
+  emitLocationRealtime(populated.toJSON() as Record<string, unknown>, "updated");
   logger.info(`LOCATION_UPDATED: ${location.title} (${location.id})`);
-  return location.populate(POPULATE);
+  return populated;
 };
 
 export const deleteLocation = async (identifier: string, permanent: boolean) => {
   const location = await findLocation(identifier);
+  const snapshot = location.toJSON() as Record<string, unknown>;
 
   if (permanent) {
     await Location.deleteOne({ _id: location._id });
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.LOCATION_DELETED, { entityId: location.id, metadata: { permanent: true } });
+    emitLocationRealtime({ ...snapshot, isDeleted: true }, "deleted");
     return { message: "Location permanently deleted", id: location.id };
   }
 
@@ -161,6 +245,7 @@ export const deleteLocation = async (identifier: string, permanent: boolean) => 
   await location.save();
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.LOCATION_DELETED, { entityId: location.id });
+  emitLocationRealtime({ ...snapshot, isDeleted: true }, "deleted");
   return { message: "Location moved to trash", id: location.id };
 };
 
@@ -171,11 +256,13 @@ export const bulkDeleteLocations = async (body: unknown) => {
     const result = await Location.deleteMany(filter);
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.LOCATION_DELETED, { metadata: { count: result.deletedCount, permanent: true } });
+    void emitRealtimeEvent({ event: "realtime:update", entityType: "Location", action: "deleted", broadcastAll: true, data: { count: result.deletedCount, permanent: true } });
     return { message: `${result.deletedCount} locations permanently deleted`, deletedCount: result.deletedCount };
   }
 
   const result = await Location.updateMany(filter, { $set: { isDeleted: true } });
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.LOCATION_DELETED, { metadata: { count: result.modifiedCount } });
+  void emitRealtimeEvent({ event: "realtime:update", entityType: "Location", action: "deleted", broadcastAll: true, data: { count: result.modifiedCount } });
   return { message: `${result.modifiedCount} locations moved to trash`, modifiedCount: result.modifiedCount };
 };
