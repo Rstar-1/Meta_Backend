@@ -10,6 +10,117 @@ export interface GitHubUploadResult {
   sha?: string;
 }
 
+const MIME_BY_EXT: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  svg: "image/svg+xml",
+  pdf: "application/pdf",
+};
+
+const repoVisibilityCache = new Map<string, boolean>();
+
+export const clearRepoVisibilityCache = (): void => {
+  repoVisibilityCache.clear();
+};
+
+const isRepoPrivate = async (owner: string, repo: string, token?: string): Promise<boolean> => {
+  const key = `${owner}/${repo}`.toLowerCase();
+  const cached = repoVisibilityCache.get(key);
+  if (cached !== undefined) return cached;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        Accept: "application/vnd.github.v3+json",
+        "User-Agent": "Ecom-Api-Image-Uploader",
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { private?: boolean };
+    const isPriv = Boolean(data?.private);
+    repoVisibilityCache.set(key, isPriv);
+    return isPriv;
+  } catch {
+    return false;
+  }
+};
+
+const buildStoredImageUrl = async (
+  owner: string,
+  repo: string,
+  branch: string,
+  targetPath: string,
+  token?: string
+): Promise<string> => {
+  const encodedPath = targetPath.split("/").map(encodeURIComponent).join("/");
+  if (await isRepoPrivate(owner, repo, token)) {
+    return `/api/media/github/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${encodedPath}`;
+  }
+  return `https://raw.githubusercontent.com/${owner}/${repo}/refs/heads/${branch}/${targetPath}`;
+};
+
+export const parseGitHubRawUrl = (
+  rawUrl: string
+): { owner: string; repo: string; branch: string; path: string } | null => {
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.hostname !== "raw.githubusercontent.com") return null;
+    const parts = u.pathname.replace(/^\/+/, "").split("/").map(decodeURIComponent);
+    if (parts.length < 4) return null;
+    const [owner, repo] = parts;
+    if (!owner || !repo) return null;
+    if (parts[2] === "refs" && parts[3] === "heads" && parts.length >= 6 && parts[4]) {
+      return { owner, repo, branch: parts[4], path: parts.slice(5).join("/") };
+    }
+    if (!parts[2]) return null;
+    return { owner, repo, branch: parts[2], path: parts.slice(3).join("/") };
+  } catch {
+    return null;
+  }
+};
+
+export const fetchGitHubMedia = async (params: {
+  owner: string;
+  repo: string;
+  branch?: string;
+  path: string;
+}): Promise<{ buffer: Buffer; contentType: string } | null> => {
+  const owner = params.owner.trim();
+  const repo = params.repo.trim();
+  const branch = (params.branch || ENV.GITHUB_BRANCH || "main").trim();
+  const filePath = params.path.replace(/^\/+/, "").trim();
+  if (!owner || !repo || !filePath || filePath.includes("..")) return null;
+  if (!/^[a-zA-Z0-9_.-]+$/.test(owner) || !/^[a-zA-Z0-9_.-]+$/.test(repo)) return null;
+
+  const token = ENV.GITHUB_TOKEN?.trim();
+  const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+  const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`;
+
+  const res = await fetch(apiUrl, {
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      Accept: "application/vnd.github.raw+json",
+      "User-Agent": "Ecom-Api-Image-Proxy",
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+
+  const arrayBuffer = await res.arrayBuffer();
+  const ext = filePath.split(".").pop()?.toLowerCase() || "";
+  const headerType = res.headers.get("content-type")?.split(";")[0]?.trim();
+  const contentType =
+    headerType && headerType !== "application/octet-stream"
+      ? headerType
+      : MIME_BY_EXT[ext] || "application/octet-stream";
+
+  return { buffer: Buffer.from(arrayBuffer), contentType };
+};
+
 export const uploadFileToGitHub = async (
   file: Express.Multer.File
 ): Promise<string | null> => {
@@ -68,7 +179,7 @@ export const uploadFileToGitHub = async (
         "Content-Type": "application/json",
         "User-Agent": "Ecom-Api-Image-Uploader",
       },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(20000),
       body: JSON.stringify({
         message: `Upload ${cleanFilename} via Ecom API`,
         content: base64Content,
@@ -83,9 +194,9 @@ export const uploadFileToGitHub = async (
       return null;
     }
 
-    const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/refs/heads/${branch}/${targetPath}`;
-    logger.info(`✅ Image uploaded to GitHub successfully: ${rawUrl}`);
-    return rawUrl;
+    const mediaUrl = await buildStoredImageUrl(owner, repo, branch, targetPath, token);
+    logger.info(`✅ Image uploaded to GitHub successfully: ${mediaUrl}`);
+    return mediaUrl;
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     logger.error(`GitHub upload exception: ${message}`);
@@ -148,7 +259,7 @@ export const uploadBase64ToGitHub = async (
         "Content-Type": "application/json",
         "User-Agent": "Ecom-Api-Image-Uploader",
       },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(20000),
       body: JSON.stringify({
         message: `Upload ${filename} via Ecom API`,
         content: base64Data,
@@ -162,9 +273,9 @@ export const uploadBase64ToGitHub = async (
       return "";
     }
 
-    const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/refs/heads/${branch}/${targetPath}`;
-    logger.info(`✅ Base64 image uploaded to GitHub successfully: ${rawUrl}`);
-    return rawUrl;
+    const mediaUrl = await buildStoredImageUrl(owner, repo, branch, targetPath, token);
+    logger.info(`✅ Base64 image uploaded to GitHub successfully: ${mediaUrl}`);
+    return mediaUrl;
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     logger.error(`GitHub upload exception: ${message}`);

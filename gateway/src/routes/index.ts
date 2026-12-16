@@ -16,10 +16,12 @@ import {
   userProxy,
 } from "../proxies";
 import healthRoutes from "./health.routes";
+import mediaRoutes from "./media.routes";
 
 const router = Router();
 
 router.use("/", healthRoutes);
+router.use("/api/media", mediaRoutes);
 
 router.use("/api/roles", roleProxy);
 router.use("/api/auth", authProxy);

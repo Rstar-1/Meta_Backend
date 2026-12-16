@@ -26,6 +26,8 @@ const authService = require("../dist/services/auth-service/src/modules/auth/auth
 const userService = require("../dist/services/user-service/src/modules/users/user.service.js");
 const { computeReadTime } = require("../dist/services/blog-service/src/modules/blogs/blog.service.js");
 const reviewService = require("../dist/services/product-service/src/modules/reviews/review.service.js");
+const githubMedia = require("../dist/shared/integrations/github/github.service.js");
+const roleSeed = require("../dist/shared/seeds/role.seed.js");
 
 test("shared exports expected models including Ecom_api catalog, blog, and SEO models", () => {
   assert.ok(shared.models.Role);
@@ -1072,4 +1074,87 @@ test("review.service aggregates, filters, creates, updates, and deletes product 
   const hardDeleted = await reviewService.deleteReview(created.id, false);
   assert.equal(hardDeleted.permanent, true);
   assert.equal(productDoc.reviews.length, 1);
+});
+
+test("github media helpers parse raw URLs, proxy private GitHub files, and resolve private repo upload URLs", async (t) => {
+  const parsedRefsHeads = githubMedia.parseGitHubRawUrl(
+    "https://raw.githubusercontent.com/Devop-98/Generic_Image/refs/heads/main/images/avatar.jpg"
+  );
+  assert.deepEqual(parsedRefsHeads, {
+    owner: "Devop-98",
+    repo: "Generic_Image",
+    branch: "main",
+    path: "images/avatar.jpg",
+  });
+
+  const parsedSimple = githubMedia.parseGitHubRawUrl(
+    "https://raw.githubusercontent.com/Rstar-1/storage/main/barasingha/pic.png"
+  );
+  assert.deepEqual(parsedSimple, {
+    owner: "Rstar-1",
+    repo: "storage",
+    branch: "main",
+    path: "barasingha/pic.png",
+  });
+
+  assert.equal(githubMedia.parseGitHubRawUrl("https://evil.example.com/foo.png"), null);
+
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const u = String(url);
+    if (u.includes("/repos/Devop-98/Generic_Image/contents/images/avatar.jpg")) {
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+      });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  const media = await githubMedia.fetchGitHubMedia({
+    owner: "Devop-98",
+    repo: "Generic_Image",
+    branch: "main",
+    path: "images/avatar.jpg",
+  });
+  assert.ok(media);
+  assert.equal(media.contentType, "image/jpeg");
+  assert.equal(media.buffer.length, 3);
+  assert.equal(
+    await githubMedia.fetchGitHubMedia({
+      owner: "Devop-98",
+      repo: "Generic_Image",
+      branch: "main",
+      path: "../secret",
+    }),
+    null
+  );
+});
+
+test("role.seed seeds 6 default roles when collection is empty and skips when non-empty", async (t) => {
+  const { Role } = shared.models;
+  assert.equal(roleSeed.DEFAULT_ROLES.length, 6);
+  assert.deepEqual(
+    roleSeed.DEFAULT_ROLES.map((r) => r.id),
+    ["ROLE-001", "ROLE-002", "ROLE-003", "ROLE-004", "ROLE-005", "ROLE-006"]
+  );
+
+  t.mock.method(Role.collection, "indexes", async () => []);
+  let insertedDocs = [];
+  let existingCount = 0;
+  t.mock.method(Role, "countDocuments", async () => existingCount);
+  const insertMock = t.mock.method(Role, "insertMany", async (docs) => {
+    insertedDocs = docs;
+    return docs;
+  });
+
+  await roleSeed.seedInitialRoles();
+  assert.equal(insertMock.mock.callCount(), 1);
+  assert.equal(insertedDocs.length, 6);
+  assert.equal(insertedDocs[0]._id.toString(), "6b13c083afde9a32cc6c1c43");
+  assert.equal(insertedDocs[1].rolename, "vendor");
+  assert.equal(insertedDocs[5].id, "ROLE-006");
+
+  existingCount = 6;
+  await roleSeed.seedInitialRoles();
+  assert.equal(insertMock.mock.callCount(), 1);
 });

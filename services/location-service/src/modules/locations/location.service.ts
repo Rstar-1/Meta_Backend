@@ -69,38 +69,12 @@ const emitLocationRealtime = (doc: Record<string, unknown>, action: string): voi
   });
 };
 
-const INITIAL_LOCATION_SEED = [
-  { id: "LOC-001", city: "Paris", title: "Paris: Seine River Sightseeing Evening Cruise with Champagne", address: "Port de la Bourdonnais, Paris", pinLabel: "4.5", mapType: "pill", lat: 48.8602, lng: 2.2932, rating: 4.5, image: "https://images.unsplash.com/photo-1502602898657-3e91760cbb34?auto=format&fit=crop&w=240&q=80" },
-  { id: "LOC-002", city: "Paris", title: "Seine River Sightseeing Guided Cruise Vedettes du Pont Neuf", address: "Square du Vert-Galant, Pont Neuf", pinLabel: "Pont Neuf", mapType: "landmark", lat: 48.8571, lng: 2.3414, rating: 4.2, image: "https://images.unsplash.com/photo-1499856871958-5b9627545d1a?auto=format&fit=crop&w=240&q=80" },
-  { id: "LOC-003", city: "Paris", title: "Sainte-Chapelle Small Group Guided Tour", address: "10 Bd du Palais, Île de la Cité", pinLabel: "4.7", mapType: "pill", lat: 48.8554, lng: 2.345, rating: 4.7, image: "https://images.unsplash.com/photo-1549144511-f099e773c147?auto=format&fit=crop&w=240&q=80" },
-  { id: "LOC-004", city: "Paris", title: "Louvre Museum Tour Mona Lisa & Iconic Masterpieces", address: "Rue de Rivoli, 75001 Paris", pinLabel: "Louvre Museum", mapType: "landmark", lat: 48.8606, lng: 2.3376, rating: 4.7, image: "https://images.unsplash.com/photo-1565099824688-e93eb20fe622?auto=format&fit=crop&w=240&q=80" },
-  { id: "LOC-005", city: "Paris", title: "Paris: Louvre Museum Entry & Seine River Cruise with Photos", address: "2 Bd du Palais, Paris", pinLabel: "Conciergerie", mapType: "landmark", lat: 48.856, lng: 2.3455, rating: 3.9, image: "https://images.unsplash.com/photo-1511739001486-6bfe10ce785f?auto=format&fit=crop&w=240&q=80" },
-  { id: "LOC-006", city: "Paris", title: "Palais-Royal Gardens & Cour d'Honneur Architecture Walk", address: "8 Rue de Montpensier, Paris", pinLabel: "Palais-Royal", mapType: "landmark", lat: 48.8635, lng: 2.3371, rating: 4.8, image: "https://images.unsplash.com/photo-1550340499-a6c60fc8287c?auto=format&fit=crop&w=240&q=80" },
-];
-
 const findLocation = async (identifier: string) => {
   const loc = await Location.findOne(
     identifierFilter(identifier, (v) => [{ title: exactCi(v) }])
   );
   if (!loc) throw AppError.notFound("Location not found");
   return loc;
-};
-
-export const seedInitialLocations = async (force = false, createdBy?: string) => {
-  const count = await Location.countDocuments();
-  if (count > 0 && !force) return { message: `Locations already seeded (${count})`, count };
-
-  const creatorId = await resolveUserObjectId(createdBy);
-  for (const item of INITIAL_LOCATION_SEED) {
-    await Location.findOneAndUpdate(
-      { id: item.id },
-      { ...item, isActive: true, isDeleted: false, createdBy: creatorId ?? null },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
-    );
-  }
-  cache.invalidate(CACHE_NS);
-  logger.info(`LOCATIONS_SEEDED: ${INITIAL_LOCATION_SEED.length} records`);
-  return { message: `Seeded ${INITIAL_LOCATION_SEED.length} locations`, count: INITIAL_LOCATION_SEED.length };
 };
 
 export const createLocation = async (data: LocationBody, authUserId?: string) => {
