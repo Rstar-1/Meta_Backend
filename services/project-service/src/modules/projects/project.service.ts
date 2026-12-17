@@ -7,6 +7,7 @@ import {
   bulkFilter,
   cache,
   CREATOR_POPULATE,
+  emitRealtimeEvent,
   identifierFilter,
   isPermanent,
   loadProjectCredentials,
@@ -22,6 +23,16 @@ import {
 } from "../../../../../shared/utils";
 import type { ProjectBody, ProjectListQuery } from "./project.types";
 import { normalizeProjectType, parseSpecifications } from "./project.validation";
+
+const emitProjectRealtime = (action: string, data: Record<string, unknown> = {}): void => {
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: "Project",
+    action,
+    broadcastAll: true,
+    data,
+  });
+};
 
 const FALLBACK_CREATOR_ID = "6b0137ed6c60bbb7f740d4c4";
 
@@ -50,13 +61,15 @@ export const createProject = async (data: ProjectBody, creatorIdentifier?: unkno
   if (!title) throw AppError.badRequest("Project title is required");
 
   const customId = str(data.id);
-  if (customId && (await Project.exists({ id: customId }))) {
-    throw AppError.conflict(`Project with ID ${customId} already exists`);
-  }
-
   const type = normalizeProjectType(data.type) ?? "pending";
   const specifications = parseSpecifications(data.specifications);
-  const createdBy = await resolveCreatorObjectId(creatorIdentifier || data.createdBy || data.userId);
+  const [existingId, createdBy] = await Promise.all([
+    customId ? Project.exists({ id: customId }) : Promise.resolve(null),
+    resolveCreatorObjectId(creatorIdentifier || data.createdBy || data.userId),
+  ]);
+  if (existingId) {
+    throw AppError.conflict(`Project with ID ${customId} already exists`);
+  }
 
   const project = await Project.create({
     ...(customId ? { id: customId } : {}),
@@ -78,6 +91,7 @@ export const createProject = async (data: ProjectBody, creatorIdentifier?: unkno
     actorId: String(createdBy),
     metadata: { type: project.type },
   });
+  emitProjectRealtime("created", { id: project.id, _id: String(project._id), type: project.type });
   return project;
 };
 
@@ -158,6 +172,7 @@ export const updateProject = async (identifier: string, data: ProjectBody) => {
     entityId: project.id,
     metadata: { type: project.type },
   });
+  emitProjectRealtime("updated", { id: project.id, _id: String(project._id), type: project.type });
   return project;
 };
 
@@ -170,6 +185,7 @@ export const deleteProject = async (identifier: string, permanent = false) => {
     await Project.deleteOne({ _id: project._id });
     logger.info(`PROJECT_PERMANENTLY_DELETED: ${project.title} (${project.id})`);
     eventBus.publish(DOMAIN_EVENTS.PROJECT_DELETED, { entityId: project.id, metadata: { permanent: true } });
+    emitProjectRealtime("deleted", { id: project.id, permanent: true });
     return { deleted: true, message: `Project ${project.title} permanently removed` };
   }
 
@@ -177,6 +193,7 @@ export const deleteProject = async (identifier: string, permanent = false) => {
   await project.save();
   logger.info(`PROJECT_DELETED: ${project.title} (${project.id})`);
   eventBus.publish(DOMAIN_EVENTS.PROJECT_DELETED, { entityId: project.id, metadata: { permanent: false } });
+  emitProjectRealtime("deleted", { id: project.id, permanent: false });
   return { deleted: true, message: `Project ${project.title} deleted successfully` };
 };
 
@@ -191,6 +208,7 @@ export const bulkDeleteProjects = async (body: unknown) => {
   if (isPermanent(body)) {
     await Project.deleteMany({ _id: { $in: matched.map((p) => p._id) } });
     logger.info(`PROJECTS_PERMANENTLY_BULK_DELETED: ${matched.length}`);
+    emitProjectRealtime("deleted", { count: matched.length, permanent: true });
     return {
       deleted: true,
       totalCount: matched.length,
@@ -200,10 +218,13 @@ export const bulkDeleteProjects = async (body: unknown) => {
 
   const hardIds = matched.filter((p) => p.isDeleted).map((p) => p._id);
   const softIds = matched.filter((p) => !p.isDeleted).map((p) => p._id);
-  if (hardIds.length) await Project.deleteMany({ _id: { $in: hardIds } });
-  if (softIds.length) await Project.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } });
+  await Promise.all([
+    hardIds.length ? Project.deleteMany({ _id: { $in: hardIds } }) : Promise.resolve(),
+    softIds.length ? Project.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } }) : Promise.resolve(),
+  ]);
 
   logger.info(`PROJECTS_BULK_DELETED: ${softIds.length} soft, ${hardIds.length} permanent`);
+  emitProjectRealtime("deleted", { count: matched.length, permanent: false });
   return {
     deleted: true,
     totalCount: matched.length,

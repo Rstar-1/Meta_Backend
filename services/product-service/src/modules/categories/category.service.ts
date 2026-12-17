@@ -8,6 +8,7 @@ import {
   CREATOR_POPULATE,
   csvDateValue,
   csvUserLabel,
+  emitRealtimeEvent,
   exactCi,
   extractExportRows,
   identifierFilter,
@@ -34,6 +35,15 @@ import {
 import type { CategoryBody, CategoryListQuery } from "./category.types";
 
 const CACHE_NS = "product-categories";
+const emitCategoryRealtime = (action: string, data: Record<string, unknown> = {}): void => {
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: "ProductCategory",
+    action,
+    broadcastAll: true,
+    data,
+  });
+};
 const POPULATE = [
   { path: "createdBy", select: CREATOR_POPULATE },
   { path: "vendorBy", select: CREATOR_POPULATE },
@@ -60,8 +70,10 @@ export const createCategory = async (data: CategoryBody, createdBy?: string) => 
   const name = categoryName(data);
   if (!name) throw AppError.badRequest("Category name is required");
 
-  const vendorById = await resolveVendorField(data);
-  const existing = await ProductCategory.findOne({ categoryName: exactCi(name) });
+  const [vendorById, existing] = await Promise.all([
+    resolveVendorField(data),
+    ProductCategory.findOne({ categoryName: exactCi(name) }),
+  ]);
   if (existing) {
     if (!existing.isDeleted) throw AppError.conflict(`Category "${name}" already exists`);
     existing.isDeleted = false;
@@ -73,16 +85,20 @@ export const createCategory = async (data: CategoryBody, createdBy?: string) => 
     await existing.save();
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.CATEGORY_CREATED, { entityId: existing.id });
+    emitCategoryRealtime("updated", { id: existing.id });
     logger.info(`CATEGORY_RESTORED_AND_UPDATED: ${existing.categoryName} (${existing.id})`);
     return existing.populate(POPULATE);
   }
 
   const id = str(data.id);
-  if (id && (await ProductCategory.exists({ id }))) {
+  const [existingId, creatorId] = await Promise.all([
+    id ? ProductCategory.exists({ id }) : Promise.resolve(null),
+    resolveUserObjectId(createdBy),
+  ]);
+  if (existingId) {
     throw AppError.conflict(`Category with ID ${id} already exists`);
   }
 
-  const creatorId = await resolveUserObjectId(createdBy);
   const slug = (str(data.slug) || name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   const category = await ProductCategory.create({
     ...(id ? { id } : {}),
@@ -99,42 +115,43 @@ export const createCategory = async (data: CategoryBody, createdBy?: string) => 
 
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.CATEGORY_CREATED, { entityId: category.id });
+  emitCategoryRealtime("created", { id: category.id });
   logger.info(`CATEGORY_CREATED: ${category.categoryName} (${category.id})`);
   return category.populate(POPULATE);
 };
 
-export const getCategories = async (query: CategoryListQuery = {}) => {
-  const cacheKey = cache.makeKey(CACHE_NS, { ...query });
-  const cached = cache.get(cacheKey);
-  if (cached) return cached;
+export const getCategories = async (query: CategoryListQuery = {}) =>
+  cache.wrap(
+    CACHE_NS,
+    { ...query },
+    async () => {
+      const filter: Filter = {
+        ...baseListFilter(query),
+        ...searchFilter(query.search, ["id", "categoryName", "description"]),
+      };
+      const isLite = toBool(query.lite);
+      const paging = readPagination(query, 10, false);
+      const [vendorScope, countMap] = await Promise.all([
+        resolveVendorScopeFilter(query),
+        isLite ? Promise.resolve(new Map<string, number>()) : productCountsByCategory(),
+      ]);
+      mergeScopeFilter(filter, vendorScope);
 
-  const filter: Filter = {
-    ...baseListFilter(query),
-    ...searchFilter(query.search, ["id", "categoryName", "description"]),
-  };
-  const isLite = toBool(query.lite);
-  const paging = readPagination(query, 10, false);
-  const [vendorScope, countMap] = await Promise.all([
-    resolveVendorScopeFilter(query),
-    isLite ? Promise.resolve(new Map<string, number>()) : productCountsByCategory(),
-  ]);
-  mergeScopeFilter(filter, vendorScope);
+      const base = isLite
+        ? ProductCategory.find(filter).select("id categoryName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
+        : ProductCategory.find(filter).populate(POPULATE).sort({ createdAt: -1 });
+      const [categories, total] = await Promise.all([
+        (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
+        paging.isPaginated ? ProductCategory.countDocuments(filter) : Promise.resolve(0),
+      ]);
 
-  const base = isLite
-    ? ProductCategory.find(filter).select("id categoryName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
-    : ProductCategory.find(filter).populate(POPULATE).sort({ createdAt: -1 });
-  const [categories, total] = await Promise.all([
-    (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
-    paging.isPaginated ? ProductCategory.countDocuments(filter) : Promise.resolve(0),
-  ]);
-
-  const withCounts = isLite
-    ? categories
-    : categories.map((c) => ({ ...c, count: countMap.get(String(c._id)) ?? c.count ?? 0 }));
-  const result = paging.isPaginated ? pagedResult("categories", withCounts, total, paging) : withCounts;
-  cache.set(cacheKey, result);
-  return result;
-};
+      const withCounts = isLite
+        ? categories
+        : categories.map((c) => ({ ...c, count: countMap.get(String(c._id)) ?? c.count ?? 0 }));
+      return paging.isPaginated ? pagedResult("categories", withCounts, total, paging) : withCounts;
+    },
+    60
+  );
 
 export const getCategoryById = async (identifier: string) => {
   const category = await findCategory(identifier);
@@ -177,6 +194,7 @@ export const updateCategory = async (identifier: string, data: CategoryBody) => 
   cache.invalidate(CACHE_NS);
   cache.invalidate("products");
   eventBus.publish(DOMAIN_EVENTS.CATEGORY_UPDATED, { entityId: category.id });
+  emitCategoryRealtime("updated", { id: category.id });
   logger.info(`CATEGORY_UPDATED: ${category.categoryName} (${category.id})`);
   return category.populate(POPULATE);
 };
@@ -188,6 +206,7 @@ export const deleteCategory = async (identifier: string) => {
     await ProductCategory.deleteOne({ _id: category._id });
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.CATEGORY_DELETED, { entityId: category.id });
+    emitCategoryRealtime("deleted", { id: category.id, permanent: true });
     logger.info(`CATEGORY_PERMANENTLY_DELETED: ${category.categoryName} (${category.id})`);
     return { deleted: true, message: `Category ${category.categoryName} permanently removed` };
   }
@@ -196,6 +215,7 @@ export const deleteCategory = async (identifier: string) => {
   await category.save();
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.CATEGORY_DELETED, { entityId: category.id });
+  emitCategoryRealtime("deleted", { id: category.id, permanent: false });
   logger.info(`CATEGORY_DELETED: ${category.categoryName} (${category.id})`);
   return { deleted: true, message: `Category ${category.categoryName} deleted successfully` };
 };
@@ -209,16 +229,20 @@ export const bulkDeleteCategories = async (body: unknown) => {
     await ProductCategory.deleteMany({ _id: { $in: matched.map((c) => c._id) } });
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.CATEGORY_DELETED, { metadata: { count: matched.length, permanent: true } });
+    emitCategoryRealtime("deleted", { count: matched.length, permanent: true });
     return { deleted: true, totalCount: matched.length, message: `${matched.length} category(s) permanently deleted` };
   }
 
   const hardIds = matched.filter((c) => c.isDeleted).map((c) => c._id);
   const softIds = matched.filter((c) => !c.isDeleted).map((c) => c._id);
-  if (hardIds.length) await ProductCategory.deleteMany({ _id: { $in: hardIds } });
-  if (softIds.length) await ProductCategory.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } });
+  await Promise.all([
+    hardIds.length ? ProductCategory.deleteMany({ _id: { $in: hardIds } }) : Promise.resolve(),
+    softIds.length ? ProductCategory.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } }) : Promise.resolve(),
+  ]);
 
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.CATEGORY_DELETED, { metadata: { count: matched.length } });
+  emitCategoryRealtime("deleted", { count: matched.length, permanent: false });
   return {
     deleted: true,
     totalCount: matched.length,

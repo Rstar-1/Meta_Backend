@@ -20,46 +20,15 @@ const MIME_BY_EXT: Record<string, string> = {
   pdf: "application/pdf",
 };
 
-const repoVisibilityCache = new Map<string, boolean>();
-
-export const clearRepoVisibilityCache = (): void => {
-  repoVisibilityCache.clear();
-};
-
-const isRepoPrivate = async (owner: string, repo: string, token?: string): Promise<boolean> => {
-  const key = `${owner}/${repo}`.toLowerCase();
-  const cached = repoVisibilityCache.get(key);
-  if (cached !== undefined) return cached;
-  try {
-    const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        Accept: "application/vnd.github.v3+json",
-        "User-Agent": "Ecom-Api-Image-Uploader",
-      },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return false;
-    const data = (await res.json()) as { private?: boolean };
-    const isPriv = Boolean(data?.private);
-    repoVisibilityCache.set(key, isPriv);
-    return isPriv;
-  } catch {
-    return false;
-  }
-};
-
-const buildStoredImageUrl = async (
+const buildStoredImageUrl = (
   owner: string,
   repo: string,
   branch: string,
   targetPath: string,
-  token?: string
-): Promise<string> => {
-  const encodedPath = targetPath.split("/").map(encodeURIComponent).join("/");
-  if (await isRepoPrivate(owner, repo, token)) {
-    return `/api/media/github/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${encodedPath}`;
-  }
+  putData?: { content?: { download_url?: string } } | null
+): string => {
+  const downloadUrl = putData?.content?.download_url?.trim();
+  if (downloadUrl) return downloadUrl;
   return `https://raw.githubusercontent.com/${owner}/${repo}/refs/heads/${branch}/${targetPath}`;
 };
 
@@ -112,11 +81,9 @@ export const fetchGitHubMedia = async (params: {
 
   const arrayBuffer = await res.arrayBuffer();
   const ext = filePath.split(".").pop()?.toLowerCase() || "";
-  const headerType = res.headers.get("content-type")?.split(";")[0]?.trim();
-  const contentType =
-    headerType && headerType !== "application/octet-stream"
-      ? headerType
-      : MIME_BY_EXT[ext] || "application/octet-stream";
+  const headerType = res.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() || "";
+  const isMediaMime = headerType.startsWith("image/") || headerType.startsWith("video/") || headerType === "application/pdf";
+  const contentType = isMediaMime ? headerType : MIME_BY_EXT[ext] || "application/octet-stream";
 
   return { buffer: Buffer.from(arrayBuffer), contentType };
 };
@@ -194,7 +161,8 @@ export const uploadFileToGitHub = async (
       return null;
     }
 
-    const mediaUrl = await buildStoredImageUrl(owner, repo, branch, targetPath, token);
+    const putData = (await putRes.json().catch(() => null)) as { content?: { download_url?: string } } | null;
+    const mediaUrl = buildStoredImageUrl(owner, repo, branch, targetPath, putData);
     logger.info(`✅ Image uploaded to GitHub successfully: ${mediaUrl}`);
     return mediaUrl;
   } catch (error: unknown) {
@@ -273,7 +241,8 @@ export const uploadBase64ToGitHub = async (
       return "";
     }
 
-    const mediaUrl = await buildStoredImageUrl(owner, repo, branch, targetPath, token);
+    const putData = (await putRes.json().catch(() => null)) as { content?: { download_url?: string } } | null;
+    const mediaUrl = buildStoredImageUrl(owner, repo, branch, targetPath, putData);
     logger.info(`✅ Base64 image uploaded to GitHub successfully: ${mediaUrl}`);
     return mediaUrl;
   } catch (error: unknown) {

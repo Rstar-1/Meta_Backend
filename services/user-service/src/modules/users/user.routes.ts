@@ -13,12 +13,19 @@ import {
   uploadDocuments,
 } from "./user.controller";
 
+const userUpload = upload.fields([
+  { name: "image", maxCount: 1 },
+  { name: "gstCertificate", maxCount: 1 },
+  { name: "panCard", maxCount: 1 },
+  { name: "shopPhoto", maxCount: 1 },
+]);
+
 const router = Router();
 
 router.use(authMiddleware);
 
 router.get("/profile", getProfile);
-router.put("/profile", updateProfile);
+router.put("/profile", userUpload, updateProfile);
 router.post(
   "/upload-documents",
   upload.fields([
@@ -30,22 +37,12 @@ router.post(
 );
 
 router.get("/", checkPermission(PERMISSIONS.USER_VIEW), getUsers);
-router.post(
-  "/",
-  checkPermission(PERMISSIONS.USER_CREATE),
-  upload.fields([
-    { name: "image", maxCount: 1 },
-    { name: "gstCertificate", maxCount: 1 },
-    { name: "panCard", maxCount: 1 },
-    { name: "shopPhoto", maxCount: 1 },
-  ]),
-  createUser
-);
+router.post("/", checkPermission(PERMISSIONS.USER_CREATE), userUpload, createUser);
 router.post("/bulk-delete", checkPermission(PERMISSIONS.USER_DELETE), handleFormData, bulkDeleteUsers);
 router.delete("/bulk-delete", checkPermission(PERMISSIONS.USER_DELETE), handleFormData, bulkDeleteUsers);
 router.get("/:id", checkPermission(PERMISSIONS.USER_VIEW), getUserById);
-router.put("/:id", checkPermission(PERMISSIONS.USER_UPDATE), updateUser);
-router.patch("/:id", checkPermission(PERMISSIONS.USER_UPDATE), updateUser);
+router.put("/:id", checkPermission(PERMISSIONS.USER_UPDATE), userUpload, updateUser);
+router.patch("/:id", checkPermission(PERMISSIONS.USER_UPDATE), userUpload, updateUser);
 router.delete("/:id", checkPermission(PERMISSIONS.USER_DELETE), deleteUser);
 
 export default router;

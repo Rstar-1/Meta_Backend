@@ -15,6 +15,7 @@ import {
   csvCategoryLabel,
   csvDateValue,
   csvUserLabel,
+  emitRealtimeEvent,
   exactCi,
   extractExportRows,
   identifierFilter,
@@ -42,6 +43,15 @@ import {
 import type { BlogBody, BlogListQuery } from "./blog.types";
 
 const CACHE_NS = "blogs";
+const emitBlogRealtime = (action: string, data: Record<string, unknown> = {}): void => {
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: "Blog",
+    action,
+    broadcastAll: true,
+    data,
+  });
+};
 
 const LIST_POPULATE = [
   { path: "categoryId", select: "id categoryName count" },
@@ -79,7 +89,7 @@ const resolveCategoryId = async (identifier: unknown) => {
 };
 
 const changeCategoryCount = (categoryId: unknown, by: 1 | -1) =>
-  categoryId ? BlogCategory.updateOne({ _id: categoryId }, { $inc: { count: by } }) : Promise.resolve();
+  categoryId ? BlogCategory.updateOne({ _id: categoryId }, { $inc: { count: by } }).catch(() => {}) : Promise.resolve();
 
 export const createBlog = async (data: BlogBody, createdBy?: string) => {
   const blogName = str(data.blogName || data.name || data.title);
@@ -112,52 +122,53 @@ export const createBlog = async (data: BlogBody, createdBy?: string) => {
     vendorBy: vendorById ?? null,
   });
 
-  await changeCategoryCount(categoryId, 1);
+  void changeCategoryCount(categoryId, 1);
   cache.invalidate(CACHE_NS);
   cache.invalidate("blog-categories");
   eventBus.publish(DOMAIN_EVENTS.BLOG_CREATED, { entityId: blog.id });
+  emitBlogRealtime("created", { id: blog.id });
   logger.info(`BLOG_CREATED: ${blog.blogName} (${blog.id})`);
   return blog.populate(POPULATE);
 };
 
-export const getBlogs = async (query: BlogListQuery = {}) => {
-  const cacheKey = cache.makeKey(CACHE_NS, { ...query });
-  const cached = cache.get(cacheKey);
-  if (cached) return cached;
+export const getBlogs = async (query: BlogListQuery = {}) =>
+  cache.wrap(
+    CACHE_NS,
+    { ...query },
+    async () => {
+      const filter: Filter = {
+        ...baseListFilter(query),
+        ...searchFilter(query.search, ["id", "blogName", "description", "shortDesc"]),
+      };
 
-  const filter: Filter = {
-    ...baseListFilter(query),
-    ...searchFilter(query.search, ["id", "blogName", "description", "shortDesc"]),
-  };
+      const [vendorScope, catDoc] = await Promise.all([
+        resolveVendorScopeFilter(query),
+        query.categoryId && !isObjectId(query.categoryId)
+          ? BlogCategory.findOne({ id: query.categoryId }).select("_id").lean()
+          : Promise.resolve(null),
+      ]);
+      mergeScopeFilter(filter, vendorScope);
 
-  const [vendorScope, catDoc] = await Promise.all([
-    resolveVendorScopeFilter(query),
-    query.categoryId && !isObjectId(query.categoryId)
-      ? BlogCategory.findOne({ id: query.categoryId }).select("_id").lean()
-      : Promise.resolve(null),
-  ]);
-  mergeScopeFilter(filter, vendorScope);
+      if (query.categoryId) {
+        filter.categoryId = isObjectId(query.categoryId)
+          ? new mongoose.Types.ObjectId(query.categoryId)
+          : (catDoc?._id ?? new mongoose.Types.ObjectId());
+      }
 
-  if (query.categoryId) {
-    filter.categoryId = isObjectId(query.categoryId)
-      ? new mongoose.Types.ObjectId(query.categoryId)
-      : (catDoc?._id ?? new mongoose.Types.ObjectId());
-  }
+      const isLite = toBool(query.lite);
+      const paging = readPagination(query, 20, true);
+      const base = isLite
+        ? Blog.find(filter).select("id blogName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
+        : Blog.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 });
+      const [blogs, total] = await Promise.all([
+        base.skip(paging.skip).limit(paging.limit).lean(),
+        Blog.countDocuments(filter),
+      ]);
 
-  const isLite = toBool(query.lite);
-  const paging = readPagination(query, 20, true);
-  const base = isLite
-    ? Blog.find(filter).select("id blogName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
-    : Blog.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 });
-  const [blogs, total] = await Promise.all([
-    base.skip(paging.skip).limit(paging.limit).lean(),
-    Blog.countDocuments(filter),
-  ]);
-
-  const result = pagedResult("blogs", blogs, total, paging);
-  cache.set(cacheKey, result);
-  return result;
-};
+      return pagedResult("blogs", blogs, total, paging);
+    },
+    60
+  );
 
 export const getBlogById = async (identifier: string) => (await findBlog(identifier)).populate(POPULATE);
 
@@ -204,6 +215,7 @@ export const updateBlog = async (identifier: string, data: BlogBody) => {
   cache.invalidate(CACHE_NS);
   cache.invalidate("blog-categories");
   eventBus.publish(DOMAIN_EVENTS.BLOG_UPDATED, { entityId: blog.id });
+  emitBlogRealtime("updated", { id: blog.id });
   logger.info(`BLOG_UPDATED: ${blog.blogName} (${blog.id})`);
   return blog.populate(POPULATE);
 };
@@ -216,16 +228,18 @@ export const deleteBlog = async (identifier: string) => {
     cache.invalidate(CACHE_NS);
     cache.invalidate("blog-categories");
     eventBus.publish(DOMAIN_EVENTS.BLOG_DELETED, { entityId: blog.id });
+    emitBlogRealtime("deleted", { id: blog.id, permanent: true });
     logger.info(`BLOG_PERMANENTLY_DELETED: ${blog.blogName} (${blog.id})`);
     return { deleted: true, message: `Blog ${blog.blogName} permanently removed` };
   }
 
   blog.isDeleted = true;
   await blog.save();
-  await changeCategoryCount(blog.categoryId, -1);
+  void changeCategoryCount(blog.categoryId, -1);
   cache.invalidate(CACHE_NS);
   cache.invalidate("blog-categories");
   eventBus.publish(DOMAIN_EVENTS.BLOG_DELETED, { entityId: blog.id });
+  emitBlogRealtime("deleted", { id: blog.id, permanent: false });
   logger.info(`BLOG_DELETED: ${blog.blogName} (${blog.id})`);
   return { deleted: true, message: `Blog ${blog.blogName} moved to trash` };
 };
@@ -236,24 +250,28 @@ export const bulkDeleteBlogs = async (body: unknown) => {
   if (matched.length === 0) throw AppError.notFound("No matching blogs found");
 
   const active = matched.filter((b) => !b.isDeleted);
-  await Promise.all(active.map((b) => changeCategoryCount(b.categoryId, -1)));
+  active.forEach((b) => { void changeCategoryCount(b.categoryId, -1); });
 
   if (isPermanent(body)) {
     await Blog.deleteMany({ _id: { $in: matched.map((b) => b._id) } });
     cache.invalidate(CACHE_NS);
     cache.invalidate("blog-categories");
     eventBus.publish(DOMAIN_EVENTS.BLOG_DELETED, { metadata: { count: matched.length, permanent: true } });
+    emitBlogRealtime("deleted", { count: matched.length, permanent: true });
     return { deleted: true, totalCount: matched.length, message: `${matched.length} blog(s) permanently deleted` };
   }
 
   const hardIds = matched.filter((b) => b.isDeleted).map((b) => b._id);
   const softIds = active.map((b) => b._id);
-  if (hardIds.length) await Blog.deleteMany({ _id: { $in: hardIds } });
-  if (softIds.length) await Blog.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } });
+  await Promise.all([
+    hardIds.length ? Blog.deleteMany({ _id: { $in: hardIds } }) : Promise.resolve(),
+    softIds.length ? Blog.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } }) : Promise.resolve(),
+  ]);
 
   cache.invalidate(CACHE_NS);
   cache.invalidate("blog-categories");
   eventBus.publish(DOMAIN_EVENTS.BLOG_DELETED, { metadata: { count: matched.length } });
+  emitBlogRealtime("deleted", { count: matched.length, permanent: false });
   return {
     deleted: true,
     totalCount: matched.length,

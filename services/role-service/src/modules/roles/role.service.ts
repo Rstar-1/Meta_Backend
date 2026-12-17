@@ -5,6 +5,7 @@ import {
   baseListFilter,
   bulkFilter,
   cache,
+  emitRealtimeEvent,
   identifierFilter,
   isPermanent,
   logger,
@@ -18,6 +19,16 @@ import {
   toNumber,
 } from "../../../../../shared/utils";
 import type { RoleBody, RoleListQuery } from "./role.types";
+
+const emitRoleRealtime = (action: string, data: Record<string, unknown> = {}): void => {
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: "Role",
+    action,
+    broadcastAll: true,
+    data,
+  });
+};
 
 const roleName = (data: RoleBody): string => str(data.rolename || data.roleName || data.name || data.role).toLowerCase();
 
@@ -44,6 +55,7 @@ export const createRole = async (data: RoleBody) => {
     cache.invalidate("roles");
     cache.invalidate("roles_counts");
     logger.info(`ROLE_UPDATED: ${existing.rolename} (${existing.id})`);
+    emitRoleRealtime("updated", { id: existing.id, rolename: existing.rolename });
     return existing;
   }
 
@@ -59,6 +71,7 @@ export const createRole = async (data: RoleBody) => {
   cache.invalidate("roles_counts");
   logger.info(`ROLE_CREATED: ${role.rolename} (${role.id})`);
   eventBus.publish(DOMAIN_EVENTS.ROLE_CREATED, { entityId: role.id, metadata: { rolename: role.rolename } });
+  emitRoleRealtime("created", { id: role.id, rolename: role.rolename });
   return role;
 };
 
@@ -114,6 +127,7 @@ export const updateRole = async (identifier: string, data: RoleBody) => {
   cache.invalidate("roles_counts");
   logger.info(`ROLE_UPDATED: ${role.rolename} (${role.id})`);
   eventBus.publish(DOMAIN_EVENTS.ROLE_UPDATED, { entityId: role.id, metadata: { rolename: role.rolename } });
+  emitRoleRealtime("updated", { id: role.id, rolename: role.rolename });
   return role;
 };
 
@@ -126,6 +140,7 @@ export const deleteRole = async (identifier: string) => {
     await Role.deleteOne({ _id: role._id });
     logger.info(`ROLE_PERMANENTLY_DELETED: ${role.rolename} (${role.id})`);
     eventBus.publish(DOMAIN_EVENTS.ROLE_DELETED, { entityId: role.id, metadata: { permanent: true } });
+    emitRoleRealtime("deleted", { id: role.id, permanent: true });
     return { deleted: true, message: `Role ${role.rolename} permanently removed` };
   }
 
@@ -133,6 +148,7 @@ export const deleteRole = async (identifier: string) => {
   await role.save();
   logger.info(`ROLE_DELETED: ${role.rolename} (${role.id})`);
   eventBus.publish(DOMAIN_EVENTS.ROLE_DELETED, { entityId: role.id, metadata: { permanent: false } });
+  emitRoleRealtime("deleted", { id: role.id, permanent: false });
   return { deleted: true, message: `Role ${role.rolename} deleted successfully` };
 };
 
@@ -147,15 +163,19 @@ export const bulkDeleteRoles = async (body: unknown) => {
   if (isPermanent(body)) {
     await Role.deleteMany({ _id: { $in: matched.map((r) => r._id) } });
     logger.info(`ROLES_PERMANENTLY_BULK_DELETED: ${matched.length}`);
+    emitRoleRealtime("deleted", { count: matched.length, permanent: true });
     return { deleted: true, totalCount: matched.length, message: `${matched.length} role(s) permanently deleted` };
   }
 
   const hardIds = matched.filter((r) => r.isDeleted).map((r) => r._id);
   const softIds = matched.filter((r) => !r.isDeleted).map((r) => r._id);
-  if (hardIds.length) await Role.deleteMany({ _id: { $in: hardIds } });
-  if (softIds.length) await Role.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } });
+  await Promise.all([
+    hardIds.length ? Role.deleteMany({ _id: { $in: hardIds } }) : Promise.resolve(),
+    softIds.length ? Role.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } }) : Promise.resolve(),
+  ]);
 
   logger.info(`ROLES_BULK_DELETED: ${softIds.length} soft, ${hardIds.length} permanent`);
+  emitRoleRealtime("deleted", { count: matched.length, permanent: false });
   return {
     deleted: true,
     totalCount: matched.length,

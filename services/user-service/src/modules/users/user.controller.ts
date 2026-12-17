@@ -6,20 +6,26 @@ import type { CreateUserBody, UpdateUserBody, UploadedDocuments, UserListQuery }
 import * as service from "./user.service";
 import { validateCreateUser, validateUpdateUser } from "./user.validation";
 
+const applyUploadedMedia = <T extends { image?: string; documents?: unknown }>(
+  req: { files?: unknown },
+  body: T
+): T => {
+  const files = req.files as UploadedDocuments | undefined;
+  const image = fileUrl(files?.image?.[0]);
+  if (image) body.image = image;
+
+  const documents = {
+    gstCertificate: fileUrl(files?.gstCertificate?.[0]),
+    panCard: fileUrl(files?.panCard?.[0]),
+    shopPhoto: fileUrl(files?.shopPhoto?.[0]),
+  };
+  if (Object.values(documents).some(Boolean)) body.documents = documents;
+  return body;
+};
+
 export const createUser: ApiHandler<EmptyParams, CreateUserBody> = async (req, res, next) => {
   try {
-    const body: CreateUserBody = { ...(req.body ?? {}) };
-    const files = req.files as UploadedDocuments | undefined;
-
-    const image = fileUrl(files?.image?.[0]);
-    if (image) body.image = image;
-
-    const documents = {
-      gstCertificate: fileUrl(files?.gstCertificate?.[0]),
-      panCard: fileUrl(files?.panCard?.[0]),
-      shopPhoto: fileUrl(files?.shopPhoto?.[0]),
-    };
-    if (Object.values(documents).some(Boolean)) body.documents = documents;
+    const body = applyUploadedMedia(req, { ...(req.body ?? {}) } as CreateUserBody);
 
     validateCreateUser(body);
     const data = await service.createUser(body);
@@ -49,8 +55,9 @@ export const getProfile: ApiHandler = async (req, res, next) => {
 
 export const updateProfile: ApiHandler<EmptyParams, UpdateUserBody> = async (req, res, next) => {
   try {
-    validateUpdateUser(req.body ?? {});
-    const data = await service.updateUser(getAuthUser(req).id, req.body ?? {});
+    const body = applyUploadedMedia(req, { ...(req.body ?? {}) } as UpdateUserBody);
+    validateUpdateUser(body);
+    const data = await service.updateUser(getAuthUser(req).id, body);
     successResponse(res, data, "Profile updated");
   } catch (error) {
     next(error);
@@ -68,8 +75,9 @@ export const getUserById: ApiHandler<IdParams> = async (req, res, next) => {
 
 export const updateUser: ApiHandler<IdParams, UpdateUserBody> = async (req, res, next) => {
   try {
-    validateUpdateUser(req.body ?? {});
-    const data = await service.updateUser(req.params.id, req.body ?? {});
+    const body = applyUploadedMedia(req, { ...(req.body ?? {}) } as UpdateUserBody);
+    validateUpdateUser(body);
+    const data = await service.updateUser(req.params.id, body);
     successResponse(res, data, "User updated");
   } catch (error) {
     next(error);

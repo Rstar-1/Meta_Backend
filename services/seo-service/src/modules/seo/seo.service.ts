@@ -8,6 +8,7 @@ import {
   CREATOR_POPULATE,
   csvDateValue,
   csvUserLabel,
+  emitRealtimeEvent,
   exactCi,
   extractExportRows,
   identifierFilter,
@@ -33,6 +34,16 @@ import {
 } from "../../../../../shared/utils";
 import type { SeoBody, SeoListQuery } from "./seo.types";
 import { validateSeoType } from "./seo.validation";
+
+const emitSeoRealtime = (action: string, data: Record<string, unknown> = {}): void => {
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: "SEO",
+    action,
+    broadcastAll: true,
+    data,
+  });
+};
 
 const CACHE_NS = "seo";
 const POPULATE = [
@@ -74,14 +85,18 @@ export const createSeo = async (data: SeoBody, createdBy?: string) => {
     await existing.save();
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.SEO_CREATED, { entityId: existing.id });
+    emitSeoRealtime("updated", { id: existing.id });
     logger.info(`SEO_RESTORED_AND_UPDATED: ${existing.name} (${existing.id})`);
     return existing.populate(POPULATE);
   }
 
   const id = str(data.id);
-  if (id && (await SEO.exists({ id }))) throw AppError.conflict(`SEO config with ID ${id} already exists`);
+  const [existingId, creatorId] = await Promise.all([
+    id ? SEO.exists({ id }) : Promise.resolve(null),
+    resolveUserObjectId(createdBy),
+  ]);
+  if (existingId) throw AppError.conflict(`SEO config with ID ${id} already exists`);
 
-  const creatorId = await resolveUserObjectId(createdBy);
   const seo = await SEO.create({
     ...(id ? { id } : {}),
     name,
@@ -100,33 +115,34 @@ export const createSeo = async (data: SeoBody, createdBy?: string) => {
   });
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.SEO_CREATED, { entityId: seo.id });
+  emitSeoRealtime("created", { id: seo.id });
   logger.info(`SEO_CREATED: ${seo.name} (${seo.id})`);
   return seo.populate(POPULATE);
 };
 
-export const getSeoList = async (query: SeoListQuery = {}) => {
-  const cacheKey = cache.makeKey(CACHE_NS, { ...query });
-  const cached = cache.get(cacheKey);
-  if (cached) return cached;
+export const getSeoList = async (query: SeoListQuery = {}) =>
+  cache.wrap(
+    CACHE_NS,
+    { ...query },
+    async () => {
+      const filter: Filter = {
+        ...baseListFilter(query),
+        ...searchFilter(query.search, ["id", "name", "page", "path", "title", "description", "keywords"]),
+      };
+      if (query.type) filter.type = str(query.type).toLowerCase();
+      mergeScopeFilter(filter, await resolveVendorScopeFilter(query));
 
-  const filter: Filter = {
-    ...baseListFilter(query),
-    ...searchFilter(query.search, ["id", "name", "page", "path", "title", "description", "keywords"]),
-  };
-  if (query.type) filter.type = str(query.type).toLowerCase();
-  mergeScopeFilter(filter, await resolveVendorScopeFilter(query));
+      const paging = readPagination(query, 20, false);
+      const base = SEO.find(filter).populate(POPULATE).sort({ createdAt: 1 });
+      const [seos, total] = await Promise.all([
+        (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
+        paging.isPaginated ? SEO.countDocuments(filter) : Promise.resolve(0),
+      ]);
 
-  const paging = readPagination(query, 20, false);
-  const base = SEO.find(filter).populate(POPULATE).sort({ createdAt: 1 });
-  const [seos, total] = await Promise.all([
-    (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
-    paging.isPaginated ? SEO.countDocuments(filter) : Promise.resolve(0),
-  ]);
-
-  const result = paging.isPaginated ? pagedResult("seos", seos, total, paging) : seos;
-  cache.set(cacheKey, result);
-  return result;
-};
+      return paging.isPaginated ? pagedResult("seos", seos, total, paging) : seos;
+    },
+    60
+  );
 
 export const getSeoById = async (identifier: string) =>
   (await findSeo(identifier)).populate(POPULATE);
@@ -178,6 +194,7 @@ export const updateSeo = async (identifier: string, data: SeoBody) => {
   await seo.save();
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.SEO_UPDATED, { entityId: seo.id });
+  emitSeoRealtime("updated", { id: seo.id });
   logger.info(`SEO_UPDATED: ${seo.name} (${seo.id})`);
   return seo.populate(POPULATE);
 };
@@ -189,6 +206,7 @@ export const deleteSeo = async (identifier: string, permanent: boolean) => {
     await SEO.deleteOne({ _id: seo._id });
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.SEO_DELETED, { entityId: seo.id });
+    emitSeoRealtime("deleted", { id: seo.id, permanent: true });
     logger.info(`SEO_PERMANENTLY_DELETED: ${seo.name} (${seo.id})`);
     return { message: "SEO configuration permanently deleted", id: seo.id };
   }
@@ -197,6 +215,7 @@ export const deleteSeo = async (identifier: string, permanent: boolean) => {
   await seo.save();
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.SEO_DELETED, { entityId: seo.id });
+  emitSeoRealtime("deleted", { id: seo.id, permanent: false });
   logger.info(`SEO_SOFT_DELETED: ${seo.name} (${seo.id})`);
   return { message: "SEO configuration soft deleted", id: seo.id };
 };
@@ -208,12 +227,14 @@ export const bulkDeleteSeo = async (body: unknown) => {
     const result = await SEO.deleteMany(filter);
     cache.invalidate(CACHE_NS);
     eventBus.publish(DOMAIN_EVENTS.SEO_DELETED, { metadata: { count: result.deletedCount, permanent: true } });
+    emitSeoRealtime("deleted", { count: result.deletedCount, permanent: true });
     return { message: `${result.deletedCount} SEO configurations permanently deleted`, deletedCount: result.deletedCount };
   }
 
   const result = await SEO.updateMany(filter, { $set: { isDeleted: true } });
   cache.invalidate(CACHE_NS);
   eventBus.publish(DOMAIN_EVENTS.SEO_DELETED, { metadata: { count: result.modifiedCount } });
+  emitSeoRealtime("deleted", { count: result.modifiedCount, permanent: false });
   return { message: `${result.modifiedCount} SEO configurations soft deleted`, modifiedCount: result.modifiedCount };
 };
 

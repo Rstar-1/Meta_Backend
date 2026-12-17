@@ -8,6 +8,7 @@ import {
   baseListFilter,
   bulkFilter,
   cache,
+  emitRealtimeEvent,
   exactCi,
   identifierFilter,
   isObjectId,
@@ -38,7 +39,29 @@ const findUser = async (identifier: string): Promise<UserDocument> => {
 };
 
 const changeRoleCount = (roleId: unknown, by: 1 | -1) =>
-  roleId ? Role.updateOne({ _id: roleId }, { $inc: { count: by } }) : Promise.resolve();
+  roleId ? Role.updateOne({ _id: roleId }, { $inc: { count: by } }).catch(() => {}) : Promise.resolve();
+
+const emitUserRealtime = (action: string, data: Record<string, unknown> = {}): void => {
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: "User",
+    action,
+    broadcastAll: true,
+    data,
+  });
+};
+
+const isPrivilegedRole = (roleName: string, permissions: readonly unknown[] = []): boolean => {
+  const r = roleName.toLowerCase().trim();
+  return Boolean(
+    r === "admin" ||
+      r === "dev_admin" ||
+      r === "devadmin" ||
+      r === "dev admin" ||
+      r.includes("admin") ||
+      (Array.isArray(permissions) && (permissions.includes("Full_Access") || permissions.includes("*")))
+  );
+};
 
 export const createUser = async (data: CreateUserBody) => {
   const fullname = str(data.fullname || data.fullName || data.name || data.username || data.userName);
@@ -56,14 +79,14 @@ export const createUser = async (data: CreateUserBody) => {
   if (email) queryOr.push({ email });
   if (mobile) queryOr.push({ mobile });
 
-  if (queryOr.length > 0) {
-    const existing = await User.findOne({ $or: queryOr, isDeleted: false });
-    if (existing) {
-      throw AppError.conflict("User already exists with this email or mobile");
-    }
+  const [existing, roleDoc] = await Promise.all([
+    queryOr.length > 0 ? User.exists({ $or: queryOr, isDeleted: false }) : Promise.resolve(null),
+    resolveRole(data),
+  ]);
+  if (existing) {
+    throw AppError.conflict("User already exists with this email or mobile");
   }
 
-  const roleDoc = await resolveRole(data);
   const validRoleId = roleDoc?._id && isObjectId(roleDoc._id.toString()) ? roleDoc._id : undefined;
   const assignedRoleName = String(roleDoc?.rolename || roleDoc?.name || data.role || data.rolename || "customer")
     .toLowerCase()
@@ -89,169 +112,178 @@ export const createUser = async (data: CreateUserBody) => {
     documents: data.documents ?? null,
   });
 
-  await changeRoleCount(roleDoc?._id, 1);
   cache.invalidate("users");
   cache.invalidate("roles");
   cache.invalidate("roles_counts");
+  void changeRoleCount(roleDoc?._id, 1);
   eventBus.publish(DOMAIN_EVENTS.USER_CREATED, { entityId: user.id, metadata: { role: user.role } });
+  emitUserRealtime("created", { id: user.id, _id: String(user._id), role: user.role });
 
   return userWithRole(user, roleDoc);
 };
 
-export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) => {
-  const filter: Filter = {
-    ...baseListFilter(query),
-    ...searchFilter(query.search, ["id", "fullname", "email", "mobile", "clientKey"]),
-  };
+export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =>
+  cache.wrap(
+    "users",
+    {
+      ...query,
+      authId: authUser?.id || "",
+      authRole: authUser?.role || "",
+    } as Record<string, unknown>,
+    async () => {
+      const filter: Filter = {
+        ...baseListFilter(query),
+        ...searchFilter(query.search, ["id", "fullname", "email", "mobile", "clientKey"]),
+      };
 
-  const requestingUserId = authUser?.id || query.userId || query.createdBy;
-  type RequestingUserDoc = {
-    _id?: unknown;
-    id?: string;
-    mobile?: string | null;
-    role?: string | null;
-    roleId?: { rolename?: string; name?: string; permissions?: string[] } | null;
-  };
-  let requestingUserDoc: RequestingUserDoc | null = null;
-  if (requestingUserId) {
-    if (isObjectId(requestingUserId)) {
-      requestingUserDoc = await User.findById(requestingUserId)
-        .populate("roleId")
-        .lean<RequestingUserDoc>();
-    } else {
-      requestingUserDoc = await User.findOne({
-        $or: [
-          { id: requestingUserId },
-          { email: String(requestingUserId).toLowerCase() },
-          { mobile: requestingUserId },
-        ],
-      })
-        .populate("roleId")
-        .lean<RequestingUserDoc>();
-    }
-  }
+      const jwtIsAdmin =
+        !query.userId &&
+        !query.createdBy &&
+        isPrivilegedRole(String(authUser?.role || ""), authUser?.permissions || []);
 
-  const requesterRole = String(
-    requestingUserDoc?.roleId?.rolename ||
-      requestingUserDoc?.roleId?.name ||
-      requestingUserDoc?.role ||
-      authUser?.role ||
-      ""
-  )
-    .toLowerCase()
-    .trim();
+      const requestingUserId = jwtIsAdmin ? undefined : authUser?.id || query.userId || query.createdBy;
+      type RequestingUserDoc = {
+        _id?: unknown;
+        id?: string;
+        mobile?: string | null;
+        role?: string | null;
+        roleId?: { rolename?: string; name?: string; permissions?: string[] } | null;
+      };
+      let requestingUserDoc: RequestingUserDoc | null = null;
+      if (requestingUserId) {
+        if (isObjectId(requestingUserId)) {
+          requestingUserDoc = await User.findById(requestingUserId)
+            .populate("roleId")
+            .lean<RequestingUserDoc>();
+        } else {
+          requestingUserDoc = await User.findOne({
+            $or: [
+              { id: requestingUserId },
+              { email: String(requestingUserId).toLowerCase() },
+              { mobile: requestingUserId },
+            ],
+          })
+            .populate("roleId")
+            .lean<RequestingUserDoc>();
+        }
+      }
 
-  const permissions = requestingUserDoc?.roleId?.permissions || authUser?.permissions || [];
-  const isAdmin = Boolean(
-    requesterRole === "admin" ||
-      requesterRole === "dev_admin" ||
-      requesterRole === "devadmin" ||
-      requesterRole === "dev admin" ||
-      requesterRole.includes("admin") ||
-      (Array.isArray(permissions) &&
-        (permissions.includes("Full_Access") || permissions.includes("*")))
-  );
-
-  const isVendor =
-    !isAdmin &&
-    (requesterRole === "vendor" ||
-      requesterRole.includes("vendor") ||
-      Boolean(query.vendorMobile) ||
-      Boolean(query.clientKey));
-
-  let vendorScopeFilter: Filter | null = null;
-
-  if (isVendor) {
-    const vendorMobile = String(
-      requestingUserDoc?.mobile || query.vendorMobile || query.clientKey || ""
-    ).trim();
-    const vendorObjId = requestingUserDoc?._id
-      ? requestingUserDoc._id
-      : authUser?.id && isObjectId(authUser.id)
-        ? new mongoose.Types.ObjectId(authUser.id)
-        : null;
-    const vendorCustomId = requestingUserDoc?.id || authUser?.userId || "";
-
-    const cleanMobile = vendorMobile.replace(/\D/g, "");
-    const last10 = cleanMobile.length >= 10 ? cleanMobile.slice(-10) : cleanMobile;
-    const mobileVariants = Array.from(
-      new Set(
-        [
-          vendorMobile,
-          cleanMobile,
-          last10,
-          `+91${last10}`,
-          `91${last10}`,
-          query.vendorMobile,
-          query.clientKey,
-        ].filter(Boolean)
+      const requesterRole = String(
+        requestingUserDoc?.roleId?.rolename ||
+          requestingUserDoc?.roleId?.name ||
+          requestingUserDoc?.role ||
+          authUser?.role ||
+          ""
       )
-    ) as string[];
+        .toLowerCase()
+        .trim();
 
-    const vendorOrConditions: Filter[] = [];
+      const permissions = requestingUserDoc?.roleId?.permissions || authUser?.permissions || [];
+      const isAdmin = jwtIsAdmin || isPrivilegedRole(requesterRole, permissions);
 
-    if (vendorObjId) vendorOrConditions.push({ _id: vendorObjId });
-    if (vendorCustomId) vendorOrConditions.push({ id: vendorCustomId });
-    if (vendorMobile) vendorOrConditions.push({ mobile: vendorMobile });
-    if (mobileVariants.length > 0) vendorOrConditions.push({ clientKey: { $in: mobileVariants } });
-    if (vendorCustomId) vendorOrConditions.push({ clientKey: vendorCustomId });
-    if (vendorObjId) vendorOrConditions.push({ clientKey: vendorObjId.toString() });
+      const isVendor =
+        !isAdmin &&
+        (requesterRole === "vendor" ||
+          requesterRole.includes("vendor") ||
+          Boolean(query.vendorMobile) ||
+          Boolean(query.clientKey));
 
-    vendorScopeFilter = { $or: vendorOrConditions };
+      let vendorScopeFilter: Filter | null = null;
 
-    if (filter.$or) {
-      const searchOr = filter.$or;
-      delete filter.$or;
-      filter.$and = [{ $or: searchOr }, vendorScopeFilter];
-    } else {
-      Object.assign(filter, vendorScopeFilter);
-    }
-  } else {
-    const roleTerm = str(query.roleId || query.role || query.rolename);
-    if (roleTerm && roleTerm !== "all") {
-      const roleDoc = isObjectId(roleTerm)
-        ? { _id: new mongoose.Types.ObjectId(roleTerm) }
-        : await Role.findOne({ $or: [{ rolename: exactCi(roleTerm) }, { id: roleTerm }] })
-            .select("_id")
-            .lean();
-      filter.roleId = roleDoc?._id ?? new mongoose.Types.ObjectId();
-    }
-  }
+      if (isVendor) {
+        const vendorMobile = String(
+          requestingUserDoc?.mobile || query.vendorMobile || query.clientKey || ""
+        ).trim();
+        const vendorObjId = requestingUserDoc?._id
+          ? requestingUserDoc._id
+          : authUser?.id && isObjectId(authUser.id)
+            ? new mongoose.Types.ObjectId(authUser.id)
+            : null;
+        const vendorCustomId = requestingUserDoc?.id || authUser?.userId || "";
 
-  const paging = readPagination(query, 20, true);
+        const cleanMobile = vendorMobile.replace(/\D/g, "");
+        const last10 = cleanMobile.length >= 10 ? cleanMobile.slice(-10) : cleanMobile;
+        const mobileVariants = Array.from(
+          new Set(
+            [
+              vendorMobile,
+              cleanMobile,
+              last10,
+              `+91${last10}`,
+              `91${last10}`,
+              query.vendorMobile,
+              query.clientKey,
+            ].filter(Boolean)
+          )
+        ) as string[];
 
-  const activeFilter: Filter = {
-    isDeleted: false,
-    isActive: true,
-    ...(vendorScopeFilter ? vendorScopeFilter : {}),
-  };
-  const inactiveFilter: Filter = {
-    isDeleted: false,
-    isActive: false,
-    ...(vendorScopeFilter ? vendorScopeFilter : {}),
-  };
-  const trashFilter: Filter = {
-    isDeleted: true,
-    ...(vendorScopeFilter ? vendorScopeFilter : {}),
-  };
+        const vendorOrConditions: Filter[] = [];
 
-  const [users, total, active, inactive, trash] = await Promise.all([
-    User.find(filter)
-      .populate("roleId", ROLE_POPULATE)
-      .sort({ createdAt: -1 })
-      .skip(paging.skip)
-      .limit(paging.limit)
-      .lean(),
-    User.countDocuments(filter),
-    User.countDocuments(activeFilter),
-    User.countDocuments(inactiveFilter),
-    User.countDocuments(trashFilter),
-  ]);
+        if (vendorObjId) vendorOrConditions.push({ _id: vendorObjId });
+        if (vendorCustomId) vendorOrConditions.push({ id: vendorCustomId });
+        if (vendorMobile) vendorOrConditions.push({ mobile: vendorMobile });
+        if (mobileVariants.length > 0) vendorOrConditions.push({ clientKey: { $in: mobileVariants } });
+        if (vendorCustomId) vendorOrConditions.push({ clientKey: vendorCustomId });
+        if (vendorObjId) vendorOrConditions.push({ clientKey: vendorObjId.toString() });
 
-  const result = pagedResult("users", users, total, paging) as Record<string, unknown>;
-  result.counts = { all: active + inactive, active, inactive, trash };
-  return result;
-};
+        vendorScopeFilter = { $or: vendorOrConditions };
+
+        if (filter.$or) {
+          const searchOr = filter.$or;
+          delete filter.$or;
+          filter.$and = [{ $or: searchOr }, vendorScopeFilter];
+        } else {
+          Object.assign(filter, vendorScopeFilter);
+        }
+      } else {
+        const roleTerm = str(query.roleId || query.role || query.rolename);
+        if (roleTerm && roleTerm !== "all") {
+          const roleDoc = isObjectId(roleTerm)
+            ? { _id: new mongoose.Types.ObjectId(roleTerm) }
+            : await Role.findOne({ $or: [{ rolename: exactCi(roleTerm) }, { id: roleTerm }] })
+                .select("_id")
+                .lean();
+          filter.roleId = roleDoc?._id ?? new mongoose.Types.ObjectId();
+        }
+      }
+
+      const paging = readPagination(query, 20, true);
+      const listQuery = User.find(filter)
+        .populate("roleId", ROLE_POPULATE)
+        .sort({ createdAt: -1 });
+
+      const countPipeline = [
+        ...(vendorScopeFilter ? [{ $match: vendorScopeFilter }] : []),
+        {
+          $group: {
+            _id: { isDeleted: "$isDeleted", isActive: "$isActive" },
+            count: { $sum: 1 },
+          },
+        },
+      ];
+
+      const [users, countedTotal, groupedCounts] = await Promise.all([
+        (paging.isPaginated ? listQuery.skip(paging.skip).limit(paging.limit) : listQuery).lean(),
+        paging.isPaginated ? User.countDocuments(filter) : Promise.resolve(-1),
+        User.aggregate<{ _id: { isDeleted?: boolean; isActive?: boolean }; count: number }>(countPipeline),
+      ]);
+
+      let active = 0;
+      let inactive = 0;
+      let trash = 0;
+      for (const row of groupedCounts) {
+        if (row._id?.isDeleted) trash += row.count;
+        else if (row._id?.isActive) active += row.count;
+        else inactive += row.count;
+      }
+
+      const total = countedTotal >= 0 ? countedTotal : users.length;
+      const result = pagedResult("users", users, total, paging) as Record<string, unknown>;
+      result.counts = { all: active + inactive, active, inactive, trash };
+      return result;
+    },
+    60
+  );
 
 export const getUserById = async (identifier: string) => {
   const user = await User.findOne(userLookup(identifier)).populate("roleId", ROLE_POPULATE);
@@ -282,9 +314,10 @@ export const updateUser = async (identifier: string, data: UpdateUserBody) => {
   if (data.roleId || data.rolename || data.role) {
     const roleDoc = await resolveRole(data);
     if (!roleDoc._id.equals(user.roleId)) {
-      await changeRoleCount(user.roleId, -1);
+      void changeRoleCount(user.roleId, -1);
       user.roleId = roleDoc._id;
-      await changeRoleCount(roleDoc._id, 1);
+      user.role = roleDoc.rolename || user.role;
+      void changeRoleCount(roleDoc._id, 1);
     }
   }
 
@@ -301,7 +334,7 @@ export const updateUser = async (identifier: string, data: UpdateUserBody) => {
   }
   if (data.isDeleted !== undefined) {
     const willDelete = toBool(data.isDeleted);
-    if (willDelete !== user.isDeleted) await changeRoleCount(user.roleId, willDelete ? -1 : 1);
+    if (willDelete !== user.isDeleted) void changeRoleCount(user.roleId, willDelete ? -1 : 1);
     user.isDeleted = willDelete;
   }
 
@@ -310,6 +343,7 @@ export const updateUser = async (identifier: string, data: UpdateUserBody) => {
   cache.invalidate("roles");
   cache.invalidate("roles_counts");
   eventBus.publish(DOMAIN_EVENTS.USER_UPDATED, { entityId: user.id });
+  emitUserRealtime("updated", { id: user.id, _id: String(user._id), role: user.role, isDeleted: user.isDeleted });
   return user.populate("roleId", ROLE_POPULATE);
 };
 
@@ -322,13 +356,15 @@ export const deleteUser = async (identifier: string) => {
   if (user.isDeleted) {
     await User.deleteOne({ _id: user._id });
     eventBus.publish(DOMAIN_EVENTS.USER_DELETED, { entityId: user.id, metadata: { permanent: true } });
+    emitUserRealtime("deleted", { id: user.id, _id: String(user._id), permanent: true });
     return { deleted: true, message: "User permanently deleted" };
   }
 
   user.isDeleted = true;
   await user.save();
-  await changeRoleCount(user.roleId, -1);
+  void changeRoleCount(user.roleId, -1);
   eventBus.publish(DOMAIN_EVENTS.USER_DELETED, { entityId: user.id, metadata: { permanent: false } });
+  emitUserRealtime("deleted", { id: user.id, _id: String(user._id), permanent: false });
   return { deleted: true, message: "User deleted successfully" };
 };
 
@@ -342,18 +378,22 @@ export const bulkDeleteUsers = async (body: unknown) => {
   cache.invalidate("roles_counts");
 
   const active = users.filter((u) => !u.isDeleted);
-  await Promise.all(active.map((u) => changeRoleCount(u.roleId, -1)));
+  active.forEach((u) => { void changeRoleCount(u.roleId, -1); });
 
   if (isPermanent(body)) {
     await User.deleteMany({ _id: { $in: users.map((u) => u._id) } });
+    emitUserRealtime("deleted", { count: users.length, permanent: true });
     return { deleted: true, totalCount: users.length, message: `${users.length} user(s) permanently deleted` };
   }
 
   const hardIds = users.filter((u) => u.isDeleted).map((u) => u._id);
   const softIds = active.map((u) => u._id);
-  if (hardIds.length) await User.deleteMany({ _id: { $in: hardIds } });
-  if (softIds.length) await User.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } });
+  await Promise.all([
+    hardIds.length ? User.deleteMany({ _id: { $in: hardIds } }) : Promise.resolve(),
+    softIds.length ? User.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } }) : Promise.resolve(),
+  ]);
 
+  emitUserRealtime("deleted", { count: users.length, permanent: false });
   return {
     deleted: true,
     totalCount: users.length,

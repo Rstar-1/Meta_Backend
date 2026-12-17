@@ -15,6 +15,7 @@ import {
   csvCategoryLabel,
   csvDateValue,
   csvUserLabel,
+  emitRealtimeEvent,
   exactCi,
   extractExportRows,
   identifierFilter,
@@ -44,6 +45,16 @@ import type { ProductBody, ProductListQuery } from "./product.types";
 import { validateProductSeverity } from "./product.validation";
 
 const CACHE_NS = "products";
+
+const emitProductRealtime = (action: string, data: Record<string, unknown> = {}): void => {
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: "Product",
+    action,
+    broadcastAll: true,
+    data,
+  });
+};
 
 const LIST_POPULATE = [
   { path: "categoryId", select: "id categoryName count" },
@@ -76,7 +87,7 @@ const resolveCategoryId = async (identifier: unknown) => {
 };
 
 const changeCategoryCount = (categoryId: unknown, by: 1 | -1) =>
-  categoryId ? ProductCategory.updateOne({ _id: categoryId }, { $inc: { count: by } }) : Promise.resolve();
+  categoryId ? ProductCategory.updateOne({ _id: categoryId }, { $inc: { count: by } }).catch(() => {}) : Promise.resolve();
 
 const toReview = (r: ReviewInput & { createdBy?: unknown }, fallbackCreator: unknown) => ({
   id: str(r.id) || `REV-${Date.now()}`,
@@ -127,58 +138,57 @@ export const createProduct = async (data: ProductBody, createdBy?: string) => {
     vendorBy: vendorById ?? null,
   });
 
-  await Promise.all([
-    changeCategoryCount(categoryId, 1),
-    product.populate(LIST_POPULATE),
-  ]);
+  void changeCategoryCount(categoryId, 1);
+  await product.populate(LIST_POPULATE);
   cache.invalidate(CACHE_NS);
   cache.invalidate("product-categories");
   eventBus.publish(DOMAIN_EVENTS.PRODUCT_CREATED, { entityId: product.id });
+  emitProductRealtime("created", { id: product.id, _id: String(product._id) });
   logger.info(`PRODUCT_CREATED: ${product.productName} (${product.id})`);
   return product;
 };
 
-export const getProducts = async (query: ProductListQuery = {}) => {
-  const cacheKey = cache.makeKey(CACHE_NS, { ...query });
-  const cached = cache.get(cacheKey);
-  if (cached) return cached;
+export const getProducts = async (query: ProductListQuery = {}) =>
+  cache.wrap(
+    CACHE_NS,
+    { ...query },
+    async () => {
+      const filter: Filter = {
+        ...baseListFilter(query),
+        ...searchFilter(query.search, ["id", "productName", "shortDesc", "description"]),
+      };
 
-  const filter: Filter = {
-    ...baseListFilter(query),
-    ...searchFilter(query.search, ["id", "productName", "shortDesc", "description"]),
-  };
+      const [vendorScope, catDoc] = await Promise.all([
+        resolveVendorScopeFilter(query),
+        query.categoryId && !isObjectId(query.categoryId)
+          ? ProductCategory.findOne({ id: query.categoryId }).select("_id").lean()
+          : Promise.resolve(null),
+      ]);
+      mergeScopeFilter(filter, vendorScope);
 
-  const [vendorScope, catDoc] = await Promise.all([
-    resolveVendorScopeFilter(query),
-    query.categoryId && !isObjectId(query.categoryId)
-      ? ProductCategory.findOne({ id: query.categoryId }).select("_id").lean()
-      : Promise.resolve(null),
-  ]);
-  mergeScopeFilter(filter, vendorScope);
+      if (query.categoryId) {
+        filter.categoryId = isObjectId(query.categoryId)
+          ? new mongoose.Types.ObjectId(query.categoryId)
+          : (catDoc?._id ?? new mongoose.Types.ObjectId());
+      }
+      if (query.severity) filter.severity = validateProductSeverity(query.severity);
+      if (query.isTrending !== undefined) filter.isTrending = toBool(query.isTrending);
+      if (query.stockStatus !== undefined) filter.stockStatus = toBool(query.stockStatus);
 
-  if (query.categoryId) {
-    filter.categoryId = isObjectId(query.categoryId)
-      ? new mongoose.Types.ObjectId(query.categoryId)
-      : (catDoc?._id ?? new mongoose.Types.ObjectId());
-  }
-  if (query.severity) filter.severity = validateProductSeverity(query.severity);
-  if (query.isTrending !== undefined) filter.isTrending = toBool(query.isTrending);
-  if (query.stockStatus !== undefined) filter.stockStatus = toBool(query.stockStatus);
+      const isLite = toBool(query.lite);
+      const paging = readPagination(query, 10, false);
+      const base = isLite
+        ? Product.find(filter).select("id productName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
+        : Product.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 });
+      const [products, total] = await Promise.all([
+        (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
+        paging.isPaginated ? Product.countDocuments(filter) : Promise.resolve(0),
+      ]);
 
-  const isLite = toBool(query.lite);
-  const paging = readPagination(query, 10, false);
-  const base = isLite
-    ? Product.find(filter).select("id productName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
-    : Product.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 });
-  const [products, total] = await Promise.all([
-    (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
-    paging.isPaginated ? Product.countDocuments(filter) : Promise.resolve(0),
-  ]);
-
-  const result = paging.isPaginated ? pagedResult("products", products, total, paging) : products;
-  cache.set(cacheKey, result);
-  return result;
-};
+      return paging.isPaginated ? pagedResult("products", products, total, paging) : products;
+    },
+    60
+  );
 
 export const getProductById = async (identifier: string) => (await findProduct(identifier)).populate(POPULATE);
 
@@ -237,6 +247,7 @@ export const updateProduct = async (identifier: string, data: ProductBody) => {
   cache.invalidate(CACHE_NS);
   cache.invalidate("product-categories");
   eventBus.publish(DOMAIN_EVENTS.PRODUCT_UPDATED, { entityId: product.id });
+  emitProductRealtime("updated", { id: product.id, _id: String(product._id) });
   logger.info(`PRODUCT_UPDATED: ${product.productName} (${product.id})`);
   return product.populate(POPULATE);
 };
@@ -249,16 +260,18 @@ export const deleteProduct = async (identifier: string) => {
     cache.invalidate(CACHE_NS);
     cache.invalidate("product-categories");
     eventBus.publish(DOMAIN_EVENTS.PRODUCT_DELETED, { entityId: product.id });
+    emitProductRealtime("deleted", { id: product.id, permanent: true });
     logger.info(`PRODUCT_PERMANENTLY_DELETED: ${product.productName} (${product.id})`);
     return { deleted: true, message: `Product ${product.productName} permanently removed` };
   }
 
   product.isDeleted = true;
   await product.save();
-  await changeCategoryCount(product.categoryId, -1);
+  void changeCategoryCount(product.categoryId, -1);
   cache.invalidate(CACHE_NS);
   cache.invalidate("product-categories");
   eventBus.publish(DOMAIN_EVENTS.PRODUCT_DELETED, { entityId: product.id });
+  emitProductRealtime("deleted", { id: product.id, permanent: false });
   logger.info(`PRODUCT_DELETED: ${product.productName} (${product.id})`);
   return { deleted: true, message: `Product ${product.productName} deleted successfully` };
 };
@@ -269,24 +282,28 @@ export const bulkDeleteProducts = async (body: unknown) => {
   if (matched.length === 0) throw AppError.notFound("No matching products found");
 
   const active = matched.filter((p) => !p.isDeleted);
-  await Promise.all(active.map((p) => changeCategoryCount(p.categoryId, -1)));
+  active.forEach((p) => { void changeCategoryCount(p.categoryId, -1); });
 
   if (isPermanent(body)) {
     await Product.deleteMany({ _id: { $in: matched.map((p) => p._id) } });
     cache.invalidate(CACHE_NS);
     cache.invalidate("product-categories");
     eventBus.publish(DOMAIN_EVENTS.PRODUCT_DELETED, { metadata: { count: matched.length, permanent: true } });
+    emitProductRealtime("deleted", { count: matched.length, permanent: true });
     return { deleted: true, totalCount: matched.length, message: `${matched.length} product(s) permanently deleted` };
   }
 
   const hardIds = matched.filter((p) => p.isDeleted).map((p) => p._id);
   const softIds = active.map((p) => p._id);
-  if (hardIds.length) await Product.deleteMany({ _id: { $in: hardIds } });
-  if (softIds.length) await Product.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } });
+  await Promise.all([
+    hardIds.length ? Product.deleteMany({ _id: { $in: hardIds } }) : Promise.resolve(),
+    softIds.length ? Product.updateMany({ _id: { $in: softIds } }, { $set: { isDeleted: true } }) : Promise.resolve(),
+  ]);
 
   cache.invalidate(CACHE_NS);
   cache.invalidate("product-categories");
   eventBus.publish(DOMAIN_EVENTS.PRODUCT_DELETED, { metadata: { count: matched.length } });
+  emitProductRealtime("deleted", { count: matched.length, permanent: false });
   return {
     deleted: true,
     totalCount: matched.length,

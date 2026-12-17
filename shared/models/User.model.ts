@@ -34,6 +34,10 @@ const userSchema = new Schema(
   }
 );
 
+userSchema.index({ isDeleted: 1, isActive: 1, createdAt: -1 });
+userSchema.index({ roleId: 1, isDeleted: 1 });
+userSchema.index({ clientKey: 1, isDeleted: 1 });
+
 applySequentialId(userSchema, "USER", "users");
 
 userSchema.pre("save", async function () {

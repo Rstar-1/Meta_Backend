@@ -1099,13 +1099,24 @@ test("github media helpers parse raw URLs, proxy private GitHub files, and resol
 
   assert.equal(githubMedia.parseGitHubRawUrl("https://evil.example.com/foo.png"), null);
 
-  t.mock.method(globalThis, "fetch", async (url) => {
+  t.mock.method(globalThis, "fetch", async (url, init) => {
     const u = String(url);
     if (u.includes("/repos/Devop-98/Generic_Image/contents/images/avatar.jpg")) {
       return new Response(new Uint8Array([1, 2, 3]), {
         status: 200,
-        headers: { "content-type": "application/octet-stream" },
+        headers: { "content-type": "application/vnd.github.raw+json" },
       });
+    }
+    if (init?.method === "PUT" && u.includes("/contents/")) {
+      return new Response(
+        JSON.stringify({
+          content: {
+            download_url:
+              "https://raw.githubusercontent.com/Devop-98/Generic_Image/refs/heads/main/images/test-img.jpg?token=TOK123",
+          },
+        }),
+        { status: 201, headers: { "content-type": "application/json" } }
+      );
     }
     return new Response("", { status: 404 });
   });
@@ -1127,6 +1138,12 @@ test("github media helpers parse raw URLs, proxy private GitHub files, and resol
       path: "../secret",
     }),
     null
+  );
+
+  const uploaded = await githubMedia.uploadBase64ToGitHub("data:image/jpeg;base64,/9j/4AAQ", "avatar");
+  assert.equal(
+    uploaded,
+    "https://raw.githubusercontent.com/Devop-98/Generic_Image/refs/heads/main/images/test-img.jpg?token=TOK123"
   );
 });
 

@@ -5,6 +5,8 @@ import {
   CREATOR_POPULATE,
   baseListFilter,
   bulkFilter,
+  cache,
+  emitRealtimeEvent,
   exactCi,
   identifierFilter,
   isObjectId,
@@ -20,6 +22,17 @@ import {
   toNumber,
   type Filter,
 } from "../../../../../shared/utils";
+
+const CACHE_NS = "hr";
+const emitHrRealtime = (key: "companies" | "employees", action: string, data: Record<string, unknown> = {}) => {
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: key === "companies" ? "Company" : "Employee",
+    action,
+    broadcastAll: true,
+    data,
+  });
+};
 
 const BASE_POPULATE: PopulateOptions[] = [
   { path: "createdBy", select: CREATOR_POPULATE },
@@ -112,52 +125,58 @@ export const HR_ENTITIES: Record<"companies" | "employees", HrEntityConfig> = {
   },
 };
 
-export const listHrEntities = async (key: "companies" | "employees", query: Record<string, unknown> = {}) => {
-  const cfg = HR_ENTITIES[key];
-  const filter: Filter = {
-    ...baseListFilter(query),
-    ...searchFilter(str(query.search), cfg.searchFields),
-  };
+export const listHrEntities = async (key: "companies" | "employees", query: Record<string, unknown> = {}) =>
+  cache.wrap(
+    CACHE_NS,
+    { key, ...query },
+    async () => {
+      const cfg = HR_ENTITIES[key];
+      const filter: Filter = {
+        ...baseListFilter(query),
+        ...searchFilter(str(query.search), cfg.searchFields),
+      };
 
-  if (key === "employees") {
-    if (query.companyId && str(query.companyId).toLowerCase() !== "all") {
-      const cid = await resolveCompanyId(query.companyId);
-      if (cid) filter.companyId = cid;
-    }
-    if (query.stage && str(query.stage).toLowerCase() !== "all") {
-      const st = normalizeStage(query.stage);
-      if (st) filter.stage = st;
-    }
-  }
+      if (key === "employees") {
+        if (query.companyId && str(query.companyId).toLowerCase() !== "all") {
+          const cid = await resolveCompanyId(query.companyId);
+          if (cid) filter.companyId = cid;
+        }
+        if (query.stage && str(query.stage).toLowerCase() !== "all") {
+          const st = normalizeStage(query.stage);
+          if (st) filter.stage = st;
+        }
+      }
 
-  const paging = readPagination(query, 20, false);
-  const base = cfg.model.find(filter).populate(cfg.populate).sort({ createdAt: -1 });
-  const [rawRows, total] = await Promise.all([
-    (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
-    paging.isPaginated ? cfg.model.countDocuments(filter) : Promise.resolve(0),
-  ]);
+      const paging = readPagination(query, 20, false);
+      const base = cfg.model.find(filter).populate(cfg.populate).sort({ createdAt: -1 });
+      const [rawRows, total] = await Promise.all([
+        (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
+        paging.isPaginated ? cfg.model.countDocuments(filter) : Promise.resolve(0),
+      ]);
 
-  let rows = rawRows as Array<Record<string, unknown>>;
-  if (key === "companies" && rows.length) {
-    const counts = await Employee.aggregate<{ _id: unknown; candidateCount: number; hiredCount: number }>([
-      { $match: { isDeleted: false, companyId: { $in: rows.map((r) => r._id) } } },
-      {
-        $group: {
-          _id: "$companyId",
-          candidateCount: { $sum: 1 },
-          hiredCount: { $sum: { $cond: [{ $eq: ["$stage", "Hired"] }, 1, 0] } },
-        },
-      },
-    ]);
-    const statsMap = new Map(counts.map((c) => [String(c._id), c]));
-    rows = rows.map((c) => {
-      const stats = statsMap.get(String(c._id));
-      return { ...c, candidateCount: stats?.candidateCount ?? 0, hiredCount: stats?.hiredCount ?? 0 };
-    });
-  }
+      let rows = rawRows as Array<Record<string, unknown>>;
+      if (key === "companies" && rows.length) {
+        const counts = await Employee.aggregate<{ _id: unknown; candidateCount: number; hiredCount: number }>([
+          { $match: { isDeleted: false, companyId: { $in: rows.map((r) => r._id) } } },
+          {
+            $group: {
+              _id: "$companyId",
+              candidateCount: { $sum: 1 },
+              hiredCount: { $sum: { $cond: [{ $eq: ["$stage", "Hired"] }, 1, 0] } },
+            },
+          },
+        ]);
+        const statsMap = new Map(counts.map((c) => [String(c._id), c]));
+        rows = rows.map((c) => {
+          const stats = statsMap.get(String(c._id));
+          return { ...c, candidateCount: stats?.candidateCount ?? 0, hiredCount: stats?.hiredCount ?? 0 };
+        });
+      }
 
-  return paging.isPaginated ? pagedResult(cfg.listKey, rows, total, paging) : rows;
-};
+      return paging.isPaginated ? pagedResult(cfg.listKey, rows, total, paging) : rows;
+    },
+    60
+  );
 
 export const getHrEntityById = async (key: "companies" | "employees", identifier: string) => {
   const cfg = HR_ENTITIES[key];
@@ -174,9 +193,11 @@ export const createHrEntity = async (
   authUserId?: string
 ) => {
   const cfg = HR_ENTITIES[key];
-  const prepared = await cfg.prepareBody(data, true);
-  const creatorId = await resolveUserObjectId(data.createdBy ?? authUserId);
-  const hrById = await resolveHrField(data);
+  const [prepared, creatorId, hrById] = await Promise.all([
+    cfg.prepareBody(data, true),
+    resolveUserObjectId(data.createdBy ?? authUserId),
+    resolveHrField(data),
+  ]);
 
   const created = await cfg.model.create({
     ...prepared,
@@ -186,7 +207,10 @@ export const createHrEntity = async (
     hrBy: hrById ?? null,
   });
 
-  return created.populate(cfg.populate);
+  cache.invalidate(CACHE_NS);
+  const populated = await created.populate(cfg.populate);
+  emitHrRealtime(key, "created", { id: created.id, _id: String(created._id) });
+  return populated;
 };
 
 export const updateHrEntity = async (
@@ -195,18 +219,23 @@ export const updateHrEntity = async (
   data: Record<string, unknown>
 ) => {
   const cfg = HR_ENTITIES[key];
-  const doc = await cfg.model.findOne(identifierFilter(identifier, (v) => [{ [cfg.nameField]: exactCi(v) }]));
+  const [doc, prepared, hrById] = await Promise.all([
+    cfg.model.findOne(identifierFilter(identifier, (v) => [{ [cfg.nameField]: exactCi(v) }])),
+    cfg.prepareBody(data, false),
+    resolveHrField(data),
+  ]);
   if (!doc) throw AppError.notFound(`${cfg.label} not found`);
 
-  const prepared = await cfg.prepareBody(data, false);
   Object.assign(doc, prepared);
   if (data.isActive !== undefined) doc.isActive = toBool(data.isActive);
   if (data.isDeleted !== undefined) doc.isDeleted = toBool(data.isDeleted);
-  const hrById = await resolveHrField(data);
   if (hrById !== undefined) doc.hrBy = hrById;
 
   await doc.save();
-  return doc.populate(cfg.populate);
+  cache.invalidate(CACHE_NS);
+  const populated = await doc.populate(cfg.populate);
+  emitHrRealtime(key, "updated", { id: doc.id, _id: String(doc._id) });
+  return populated;
 };
 
 export const sendCandidateOffer = async (identifier: string, data: Record<string, unknown> = {}) => {
@@ -220,19 +249,25 @@ export const sendCandidateOffer = async (identifier: string, data: Record<string
     doc.salary = Math.max(0, toNumber(data.salary ?? data.expectedSalary));
   }
   await doc.save();
-  return doc.populate(HR_ENTITIES.employees.populate);
+  cache.invalidate(CACHE_NS);
+  const populated = await doc.populate(HR_ENTITIES.employees.populate);
+  emitHrRealtime("employees", "updated", { id: doc.id, _id: String(doc._id), stage: "Offer Sent" });
+  return populated;
 };
 
 export const deleteHrEntity = async (key: "companies" | "employees", identifier: string, permanent = false) => {
   const cfg = HR_ENTITIES[key];
   const doc = await cfg.model.findOne(identifierFilter(identifier));
   if (!doc) throw AppError.notFound(`${cfg.label} not found`);
+  cache.invalidate(CACHE_NS);
   if (permanent || doc.isDeleted) {
     await cfg.model.deleteOne({ _id: doc._id });
+    emitHrRealtime(key, "deleted", { id: doc.id, permanent: true });
     return { id: doc.id, deleted: true, permanent: true };
   }
   doc.isDeleted = true;
   await doc.save();
+  emitHrRealtime(key, "deleted", { id: doc.id, permanent: false });
   return doc;
 };
 
@@ -241,10 +276,13 @@ export const bulkDeleteHrEntities = async (key: "companies" | "employees", body:
   const ids = readBulkIds(body, "ids");
   if (!ids.length) throw AppError.badRequest(`No ${cfg.label.toLowerCase()} IDs provided`);
   const filter = bulkFilter(ids);
+  cache.invalidate(CACHE_NS);
   if (isPermanent(body)) {
     const res = await cfg.model.deleteMany(filter);
+    emitHrRealtime(key, "deleted", { count: res.deletedCount, permanent: true });
     return { deletedCount: res.deletedCount, permanent: true };
   }
   const res = await cfg.model.updateMany(filter, { isDeleted: true });
+  emitHrRealtime(key, "deleted", { count: res.modifiedCount, permanent: false });
   return { deletedCount: res.modifiedCount, permanent: false };
 };

@@ -17,6 +17,7 @@ import {
   CREATOR_POPULATE,
   csvDateValue,
   csvUserLabel,
+  emitRealtimeEvent,
   extractExportRows,
   identifierFilter,
   isObjectId,
@@ -38,6 +39,16 @@ import {
   type Filter,
 } from "../../../../../shared/utils";
 import type { LeadBody, LeadListQuery } from "./lead.types";
+
+const emitLeadRealtime = (action: string, data: Record<string, unknown> = {}): void => {
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: "Lead",
+    action,
+    broadcastAll: true,
+    data,
+  });
+};
 
 const isSeverity = (value: string): value is LeadSeverity => (LEAD_SEVERITIES as readonly string[]).includes(value);
 
@@ -207,6 +218,7 @@ export const createLead = async (data: LeadBody, createdBy?: string) => {
   cache.invalidate("leads");
   logger.info(`LEAD_CREATED: ${lead.name} (${lead.id})`);
   eventBus.publish(DOMAIN_EVENTS.LEAD_CREATED, { entityId: lead.id, metadata: { category: lead.category } });
+  emitLeadRealtime("created", { id: lead.id, _id: String(lead._id), category: lead.category });
   return lead;
 };
 
@@ -271,61 +283,45 @@ export const getLeads = async (query: LeadListQuery = {}) => {
             .populate("vendorBy", CREATOR_POPULATE)
             .sort({ createdAt: -1 });
 
-      const zero = Promise.resolve(0);
-      const categoryScope = filter.category ? { category: filter.category } : {};
-      const vendorScope = vendorFilterScope ? vendorFilterScope : {};
-      const activeFilter: Filter = {
-        isDeleted: false,
-        isActive: true,
-        ...categoryScope,
+      const countMatch: Filter = {
+        ...(filter.category ? { category: filter.category } : {}),
         ...(creatorScope ? creatorScope : {}),
-        ...vendorScope,
-      };
-      const inactiveFilter: Filter = {
-        isDeleted: false,
-        isActive: false,
-        ...categoryScope,
-        ...(creatorScope ? creatorScope : {}),
-        ...vendorScope,
-      };
-      const trashFilter: Filter = {
-        isDeleted: true,
-        ...categoryScope,
-        ...(creatorScope ? creatorScope : {}),
-        ...vendorScope,
-      };
-      const highFilter: Filter = {
-        isDeleted: false,
-        severity: "high",
-        ...categoryScope,
-        ...(creatorScope ? creatorScope : {}),
-        ...vendorScope,
-      };
-      const mediumFilter: Filter = {
-        isDeleted: false,
-        severity: "medium",
-        ...categoryScope,
-        ...(creatorScope ? creatorScope : {}),
-        ...vendorScope,
-      };
-      const lowFilter: Filter = {
-        isDeleted: false,
-        severity: "low",
-        ...categoryScope,
-        ...(creatorScope ? creatorScope : {}),
-        ...vendorScope,
+        ...(vendorFilterScope ? vendorFilterScope : {}),
       };
 
-      const [leads, total, active, inactive, trash, high, medium, low] = await Promise.all([
+      const [leads, total, groupedCounts] = await Promise.all([
         base.skip(paging.skip).limit(paging.limit).lean(),
         Lead.countDocuments(filter),
-        isLite ? zero : Lead.countDocuments(activeFilter),
-        isLite ? zero : Lead.countDocuments(inactiveFilter),
-        isLite ? zero : Lead.countDocuments(trashFilter),
-        isLite ? zero : Lead.countDocuments(highFilter),
-        isLite ? zero : Lead.countDocuments(mediumFilter),
-        isLite ? zero : Lead.countDocuments(lowFilter),
+        isLite
+          ? Promise.resolve([])
+          : Lead.aggregate<{ _id: { isDeleted?: boolean; isActive?: boolean; severity?: string }; count: number }>([
+              ...(Object.keys(countMatch).length ? [{ $match: countMatch }] : []),
+              {
+                $group: {
+                  _id: { isDeleted: "$isDeleted", isActive: "$isActive", severity: "$severity" },
+                  count: { $sum: 1 },
+                },
+              },
+            ]),
       ]);
+
+      let active = 0;
+      let inactive = 0;
+      let trash = 0;
+      let high = 0;
+      let medium = 0;
+      let low = 0;
+      for (const row of groupedCounts) {
+        if (row._id?.isDeleted) {
+          trash += row.count;
+        } else {
+          if (row._id?.isActive) active += row.count;
+          else inactive += row.count;
+          if (row._id?.severity === "high") high += row.count;
+          else if (row._id?.severity === "medium") medium += row.count;
+          else if (row._id?.severity === "low") low += row.count;
+        }
+      }
 
       const result = pagedResult("leads", leads, total, paging) as Record<string, unknown>;
       result.counts = {
@@ -390,6 +386,7 @@ export const updateLead = async (identifier: string, data: LeadBody) => {
   if (lead.vendorBy) await lead.populate("vendorBy", CREATOR_POPULATE);
   logger.info(`LEAD_UPDATED: ${lead.name} (${lead.id})`);
   eventBus.publish(DOMAIN_EVENTS.LEAD_UPDATED, { entityId: lead.id });
+  emitLeadRealtime("updated", { id: lead.id, _id: String(lead._id), category: lead.category });
   return lead;
 };
 
@@ -409,6 +406,7 @@ export const deleteLead = async (identifier: string, permanent: boolean) => {
     await Lead.deleteOne({ _id: lead._id });
     logger.info(`LEAD_PERMANENTLY_DELETED: ${lead.name} (${lead.id})`);
     eventBus.publish(DOMAIN_EVENTS.LEAD_DELETED, { entityId: lead.id, metadata: { permanent: true } });
+    emitLeadRealtime("deleted", { id: lead.id, permanent: true });
     return { message: "Lead permanently deleted", id: lead.id };
   }
 
@@ -416,6 +414,7 @@ export const deleteLead = async (identifier: string, permanent: boolean) => {
   await lead.save();
   logger.info(`LEAD_SOFT_DELETED: ${lead.name} (${lead.id})`);
   eventBus.publish(DOMAIN_EVENTS.LEAD_DELETED, { entityId: lead.id, metadata: { permanent: false } });
+  emitLeadRealtime("deleted", { id: lead.id, permanent: false });
   return { message: "Lead soft deleted", id: lead.id };
 };
 
@@ -425,10 +424,12 @@ export const bulkDeleteLeads = async (body: unknown) => {
 
   if (isPermanent(body)) {
     const result = await Lead.deleteMany(filter);
+    emitLeadRealtime("deleted", { count: result.deletedCount, permanent: true });
     return { message: `${result.deletedCount} leads permanently deleted`, deletedCount: result.deletedCount };
   }
 
   const result = await Lead.updateMany(filter, { $set: { isDeleted: true } });
+  emitLeadRealtime("deleted", { count: result.modifiedCount, permanent: false });
   return { message: `${result.modifiedCount} leads soft deleted`, modifiedCount: result.modifiedCount };
 };
 
