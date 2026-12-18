@@ -2,7 +2,7 @@ import { HTTP_STATUS } from "../../../../../shared/constants";
 import { fileUrl } from "../../../../../shared/middlewares";
 import type { ReviewInput } from "../../../../../shared/models";
 import type { ApiHandler, EmptyParams, IdParams } from "../../../../../shared/types/http";
-import { createCsvBulkUploadHandler, createCsvExportHandler, getAuthUser, successResponse } from "../../../../../shared/utils";
+import { createCsvBulkUploadHandler, createStreamingCsvHandler, getAuthUser, successResponse } from "../../../../../shared/utils";
 import type { BlogBody, BlogListQuery } from "./blog.types";
 import * as service from "./blog.service";
 import { validateCreateBlog, validateUpdateBlog } from "./blog.validation";
@@ -94,5 +94,5 @@ export const deleteReview: ApiHandler<BlogReviewParams> = async (req, res, next)
   }
 };
 
-export const exportBlogsCsv = createCsvExportHandler<BlogListQuery>("blogs.csv", service.exportBlogsCsv);
+export const exportBlogsCsv = createStreamingCsvHandler<BlogListQuery>("blogs.csv", service.prepareBlogsCsvExport);
 export const bulkUploadBlogsCsv = createCsvBulkUploadHandler("Blog", service.bulkUploadBlogsCsv);

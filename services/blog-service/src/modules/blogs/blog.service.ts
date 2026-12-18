@@ -11,13 +11,13 @@ import {
   baseListFilter,
   bulkFilter,
   cache,
+  createModelBatchFetcher,
   CREATOR_POPULATE,
   csvCategoryLabel,
   csvDateValue,
   csvUserLabel,
   emitRealtimeEvent,
   exactCi,
-  extractExportRows,
   identifierFilter,
   isObjectId,
   isPermanent,
@@ -36,7 +36,6 @@ import {
   searchFilter,
   str,
   toBool,
-  toCsv,
   type CsvColumn,
   type Filter,
 } from "../../../../../shared/utils";
@@ -131,29 +130,34 @@ export const createBlog = async (data: BlogBody, createdBy?: string) => {
   return blog.populate(POPULATE);
 };
 
+const buildBlogFilter = async (query: BlogListQuery = {}): Promise<Filter> => {
+  const filter: Filter = {
+    ...baseListFilter(query),
+    ...searchFilter(query.search, ["id", "blogName", "description", "shortDesc"]),
+  };
+
+  const [vendorScope, catDoc] = await Promise.all([
+    resolveVendorScopeFilter(query),
+    query.categoryId && !isObjectId(query.categoryId)
+      ? BlogCategory.findOne({ id: query.categoryId }).select("_id").lean()
+      : Promise.resolve(null),
+  ]);
+  mergeScopeFilter(filter, vendorScope);
+
+  if (query.categoryId) {
+    filter.categoryId = isObjectId(query.categoryId)
+      ? new mongoose.Types.ObjectId(query.categoryId)
+      : (catDoc?._id ?? new mongoose.Types.ObjectId());
+  }
+  return filter;
+};
+
 export const getBlogs = async (query: BlogListQuery = {}) =>
   cache.wrap(
     CACHE_NS,
     { ...query },
     async () => {
-      const filter: Filter = {
-        ...baseListFilter(query),
-        ...searchFilter(query.search, ["id", "blogName", "description", "shortDesc"]),
-      };
-
-      const [vendorScope, catDoc] = await Promise.all([
-        resolveVendorScopeFilter(query),
-        query.categoryId && !isObjectId(query.categoryId)
-          ? BlogCategory.findOne({ id: query.categoryId }).select("_id").lean()
-          : Promise.resolve(null),
-      ]);
-      mergeScopeFilter(filter, vendorScope);
-
-      if (query.categoryId) {
-        filter.categoryId = isObjectId(query.categoryId)
-          ? new mongoose.Types.ObjectId(query.categoryId)
-          : (catDoc?._id ?? new mongoose.Types.ObjectId());
-      }
+      const filter = await buildBlogFilter(query);
 
       const isLite = toBool(query.lite);
       const paging = readPagination(query, 20, true);
@@ -328,10 +332,14 @@ const BLOG_CSV_COLUMNS: CsvColumn[] = [
   { header: "Created At", value: (r) => csvDateValue(r.createdAt) },
 ];
 
-export const exportBlogsCsv = async (query: BlogListQuery = {}) => {
-  const result = await getBlogs({ ...query, page: 1, limit: "all" } as BlogListQuery);
-  return toCsv(extractExportRows(result, "blogs", query), BLOG_CSV_COLUMNS);
-};
+export const prepareBlogsCsvExport = async (query: BlogListQuery = {}) => ({
+  columns: BLOG_CSV_COLUMNS,
+  nextBatch: createModelBatchFetcher({
+    model: Blog,
+    baseFilter: await buildBlogFilter(query),
+    populate: LIST_POPULATE,
+  }),
+});
 
 const BLOG_CSV_ALIASES: Record<string, string> = {
   blogname: "blogName",

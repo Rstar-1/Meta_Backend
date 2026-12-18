@@ -2,7 +2,20 @@ import mongoose from "mongoose";
 import { ENV } from "../../../../../shared/config/env";
 import { Notification, User } from "../../../../../shared/models";
 import type { AuthUser } from "../../../../../shared/types/express";
-import { AppError, emitRealtimeEvent, identifierFilter, logger, readPagination, str, toBool, type Filter } from "../../../../../shared/utils";
+import {
+  AppError,
+  appendAndFilter,
+  emitRealtimeEvent,
+  identifierFilter,
+  LIST_TIEBREAKER_SORT,
+  logger,
+  readCursor,
+  readPagination,
+  resolveCursorFilter,
+  str,
+  toBool,
+  type Filter,
+} from "../../../../../shared/utils";
 
 const ADMIN_ROLES = new Set(["admin", "dev admin", "dev_admin", "devadmin", "developer", "superadmin", "super admin", "super_admin"]);
 
@@ -55,14 +68,34 @@ const formatNotification = <T extends Record<string, unknown>>(n: T, userId: str
   };
 };
 
-export const getNotifications = async (user: AuthUser, query: { page?: unknown; limit?: unknown; unreadOnly?: unknown } = {}) => {
+export const getNotifications = async (
+  user: AuthUser,
+  query: { page?: unknown; limit?: unknown; lastId?: unknown; unreadOnly?: unknown } = {}
+) => {
   const filter = visibilityFilter(user);
   const userObjId = mongoose.isValidObjectId(user.id) ? new mongoose.Types.ObjectId(user.id) : null;
   const unreadFilter: Filter = userObjId ? { ...filter, readBy: { $ne: userObjId } } : filter;
-  const listFilter: Filter = toBool(query.unreadOnly) ? unreadFilter : filter;
+  const listFilter: Filter = toBool(query.unreadOnly) ? unreadFilter : { ...filter };
+  const cursor = readCursor(query.lastId);
   const { limit, skip, page } = readPagination(query, 30, true);
+
+  if (cursor.enabled) {
+    const cursorClause = await resolveCursorFilter(Notification, cursor, -1);
+    appendAndFilter(listFilter, cursorClause);
+    const [rawRows, unreadCount] = await Promise.all([
+      Notification.find(listFilter).sort(LIST_TIEBREAKER_SORT).limit(limit + 1).lean(),
+      Notification.countDocuments(unreadFilter),
+    ]);
+    const hasMore = rawRows.length > limit;
+    const rows = hasMore ? rawRows.slice(0, limit) : rawRows;
+    const lastItem = rows[rows.length - 1] as { _id?: unknown } | undefined;
+    const nextCursor = hasMore && lastItem?._id ? String(lastItem._id) : null;
+    const notifications = rows.map((n) => formatNotification(n as unknown as Record<string, unknown>, String(user.id)));
+    return { notifications, unreadCount, limit, hasMore, nextCursor };
+  }
+
   const [rows, total, unreadCount] = await Promise.all([
-    Notification.find(listFilter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    Notification.find(listFilter).sort(LIST_TIEBREAKER_SORT).skip(skip).limit(limit).lean(),
     Notification.countDocuments(listFilter),
     Notification.countDocuments(unreadFilter),
   ]);

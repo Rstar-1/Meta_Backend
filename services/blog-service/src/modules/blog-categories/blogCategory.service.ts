@@ -5,12 +5,12 @@ import {
   baseListFilter,
   bulkFilter,
   cache,
+  createModelBatchFetcher,
   CREATOR_POPULATE,
   csvDateValue,
   csvUserLabel,
   emitRealtimeEvent,
   exactCi,
-  extractExportRows,
   identifierFilter,
   isPermanent,
   logger,
@@ -27,7 +27,6 @@ import {
   searchFilter,
   str,
   toBool,
-  toCsv,
   toNumber,
   type CsvColumn,
   type Filter,
@@ -113,19 +112,23 @@ export const createBlogCategory = async (data: BlogCategoryBody, createdBy?: str
   return category.populate(POPULATE);
 };
 
+const buildBlogCategoryFilter = async (query: BlogCategoryListQuery = {}): Promise<Filter> => {
+  const filter: Filter = { ...baseListFilter(query), ...searchFilter(query.search, ["id", "categoryName"]) };
+  mergeScopeFilter(filter, await resolveVendorScopeFilter(query));
+  return filter;
+};
+
 export const getBlogCategories = async (query: BlogCategoryListQuery = {}) =>
   cache.wrap(
     CACHE_NS,
     { ...query },
     async () => {
-      const filter: Filter = { ...baseListFilter(query), ...searchFilter(query.search, ["id", "categoryName"]) };
       const isLite = toBool(query.lite);
       const paging = readPagination(query, 10, false);
-      const [vendorScope, countMap] = await Promise.all([
-        resolveVendorScopeFilter(query),
+      const [filter, countMap] = await Promise.all([
+        buildBlogCategoryFilter(query),
         isLite ? Promise.resolve(new Map<string, number>()) : blogCountsByCategory(),
       ]);
-      mergeScopeFilter(filter, vendorScope);
 
       const base = isLite
         ? BlogCategory.find(filter).select("id categoryName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
@@ -248,9 +251,21 @@ const BLOG_CATEGORY_CSV_COLUMNS: CsvColumn[] = [
   { header: "Created At", value: (r) => csvDateValue(r.createdAt) },
 ];
 
-export const exportBlogCategoriesCsv = async (query: BlogCategoryListQuery = {}) => {
-  const result = await getBlogCategories({ ...query, page: 1, limit: "all" } as BlogCategoryListQuery);
-  return toCsv(extractExportRows(result, "categories", query), BLOG_CATEGORY_CSV_COLUMNS);
+export const prepareBlogCategoriesCsvExport = async (query: BlogCategoryListQuery = {}) => {
+  const [baseFilter, countMap] = await Promise.all([
+    buildBlogCategoryFilter(query),
+    blogCountsByCategory(),
+  ]);
+  return {
+    columns: BLOG_CATEGORY_CSV_COLUMNS,
+    nextBatch: createModelBatchFetcher({
+      model: BlogCategory,
+      baseFilter,
+      populate: POPULATE,
+      mapRows: (rows) =>
+        rows.map((c) => ({ ...c, count: countMap.get(String(c._id)) ?? c.count ?? 0 })),
+    }),
+  };
 };
 
 const BLOG_CATEGORY_CSV_ALIASES: Record<string, string> = {

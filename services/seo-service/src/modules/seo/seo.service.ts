@@ -5,12 +5,12 @@ import {
   baseListFilter,
   bulkFilter,
   cache,
+  createModelBatchFetcher,
   CREATOR_POPULATE,
   csvDateValue,
   csvUserLabel,
   emitRealtimeEvent,
   exactCi,
-  extractExportRows,
   identifierFilter,
   isPermanent,
   logger,
@@ -28,7 +28,6 @@ import {
   searchFilter,
   str,
   toBool,
-  toCsv,
   type CsvColumn,
   type Filter,
 } from "../../../../../shared/utils";
@@ -120,17 +119,22 @@ export const createSeo = async (data: SeoBody, createdBy?: string) => {
   return seo.populate(POPULATE);
 };
 
+const buildSeoFilter = async (query: SeoListQuery = {}): Promise<Filter> => {
+  const filter: Filter = {
+    ...baseListFilter(query),
+    ...searchFilter(query.search, ["id", "name", "page", "path", "title", "description", "keywords"]),
+  };
+  if (query.type) filter.type = str(query.type).toLowerCase();
+  mergeScopeFilter(filter, await resolveVendorScopeFilter(query));
+  return filter;
+};
+
 export const getSeoList = async (query: SeoListQuery = {}) =>
   cache.wrap(
     CACHE_NS,
     { ...query },
     async () => {
-      const filter: Filter = {
-        ...baseListFilter(query),
-        ...searchFilter(query.search, ["id", "name", "page", "path", "title", "description", "keywords"]),
-      };
-      if (query.type) filter.type = str(query.type).toLowerCase();
-      mergeScopeFilter(filter, await resolveVendorScopeFilter(query));
+      const filter = await buildSeoFilter(query);
 
       const paging = readPagination(query, 20, false);
       const base = SEO.find(filter).populate(POPULATE).sort({ createdAt: 1 });
@@ -255,10 +259,16 @@ const SEO_CSV_COLUMNS: CsvColumn[] = [
   { header: "Created At", value: (r) => csvDateValue(r.createdAt) },
 ];
 
-export const exportSeoCsv = async (query: SeoListQuery = {}) => {
-  const result = await getSeoList({ ...query, page: 1, limit: "all" } as SeoListQuery);
-  return toCsv(extractExportRows(result, "seos", query), SEO_CSV_COLUMNS);
-};
+export const prepareSeoCsvExport = async (query: SeoListQuery = {}) => ({
+  columns: SEO_CSV_COLUMNS,
+  sortDirection: 1 as const,
+  nextBatch: createModelBatchFetcher({
+    model: SEO,
+    baseFilter: await buildSeoFilter(query),
+    populate: POPULATE,
+    sortDirection: 1,
+  }),
+});
 
 const SEO_CSV_ALIASES: Record<string, string> = {
   name: "name",

@@ -1,10 +1,13 @@
-import type { RequestHandler, Response } from "express";
+import type { Request, RequestHandler, Response } from "express";
 import type { ParamsDictionary } from "express-serve-static-core";
+import mongoose from "mongoose";
 import { HTTP_STATUS } from "../constants";
 import { User } from "../models/User.model";
 import type { AuthUser } from "../types/express";
 import { AppError } from "./AppError";
 import { exactCi, type Filter } from "./helpers";
+import { logger } from "./logger";
+import { appendAndFilter, buildCreatedAtCursorFilter } from "./pagination";
 import { getAuthUser } from "./request";
 import { successResponse } from "./response";
 import { resolveUserObjectId } from "./role.helpers";
@@ -140,7 +143,52 @@ export const sendCsvResponse = (res: Response, filename: string, csv: string): v
   res.status(200).send(csv);
 };
 
-/** Creates an Express GET handler that verifies admin role and streams a CSV response. */
+export interface CsvStreamBatchResult<T = Record<string, unknown>> {
+  rows: T[];
+  lastAnchor?: { _id: mongoose.Types.ObjectId; createdAt?: Date | string };
+}
+
+export interface CsvStreamContext {
+  signal: AbortSignal;
+  isDisconnected: () => boolean;
+}
+
+const writeChunkWithBackpressure = async (
+  res: Response,
+  chunk: string,
+  isDisconnected: () => boolean
+): Promise<boolean> => {
+  if (isDisconnected() || res.destroyed || res.writableEnded) return false;
+  const ok = res.write(chunk);
+  if (!ok) {
+    if (isDisconnected() || res.destroyed) return false;
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        res.off("drain", onDrain);
+        res.off("close", onClose);
+        res.off("error", onError);
+      };
+      const onDrain = () => {
+        cleanup();
+        resolve();
+      };
+      const onClose = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = (err: Error) => {
+        cleanup();
+        reject(err);
+      };
+      res.once("drain", onDrain);
+      res.once("close", onClose);
+      res.once("error", onError);
+    });
+  }
+  return !isDisconnected() && !res.destroyed;
+};
+
+/** Creates a legacy buffered Express GET CSV handler. */
 export const createCsvExportHandler =
   <Q = Record<string, unknown>>(
     filename: string,
@@ -155,6 +203,123 @@ export const createCsvExportHandler =
       next(error);
     }
   };
+
+/**
+ * Streams a CSV export in cursor batches with backpressure handling, client disconnect
+ * detection, and abnormal socket destruction if an error occurs after headers are sent.
+ */
+export const createStreamingCsvHandler =
+  <Q = Record<string, unknown>, T = Record<string, unknown>>(
+    filename: string,
+    prepare: (
+      query: Q,
+      req: { user?: AuthUser }
+    ) => Promise<{
+      columns: CsvColumn<T>[];
+      nextBatch: (
+        cursorClause: Filter | null,
+        batchSize: number,
+        ctx: CsvStreamContext
+      ) => Promise<CsvStreamBatchResult<T>>;
+      batchSize?: number;
+      sortDirection?: 1 | -1;
+    }>
+  ): RequestHandler<ParamsDictionary, unknown, never, Q> =>
+  async (req: Request<ParamsDictionary, unknown, never, Q>, res: Response, next) => {
+    const controller = new AbortController();
+    let disconnected = false;
+    const markDisconnected = () => {
+      if (!res.writableEnded) {
+        disconnected = true;
+        controller.abort();
+      }
+    };
+    req.on("aborted", markDisconnected);
+    res.on("close", markDisconnected);
+
+    try {
+      ensureAdminCsvAccess(req);
+      const { columns, nextBatch, batchSize = 500, sortDirection = -1 } = await prepare(req.query, req);
+      if (disconnected || res.destroyed) return;
+
+      const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+      res.setHeader("Cache-Control", "no-store");
+
+      const headerLine = `\uFEFF${columns.map((col) => formatCell(col.header)).join(",")}`;
+      if (!(await writeChunkWithBackpressure(res, headerLine, () => disconnected))) return;
+
+      let cursorClause: Filter | null = null;
+      while (!disconnected && !res.destroyed) {
+        const { rows, lastAnchor } = await nextBatch(cursorClause, batchSize, {
+          signal: controller.signal,
+          isDisconnected: () => disconnected || res.destroyed,
+        });
+        if (disconnected || res.destroyed || rows.length === 0) break;
+
+        const lines = rows.map((row) => columns.map((col) => formatCell(col.value(row))).join(","));
+        const chunk = `\r\n${lines.join("\r\n")}`;
+        if (!(await writeChunkWithBackpressure(res, chunk, () => disconnected))) return;
+
+        if (rows.length < batchSize || !lastAnchor?._id) break;
+        cursorClause = buildCreatedAtCursorFilter(lastAnchor.createdAt, lastAnchor._id, sortDirection);
+      }
+
+      if (!disconnected && !res.destroyed && !res.writableEnded) {
+        res.end();
+      }
+    } catch (error) {
+      if (disconnected) return;
+      if (!res.headersSent) {
+        next(error);
+        return;
+      }
+      logger.error(
+        `CSV_STREAM_ERROR (${filename}): ${error instanceof Error ? error.message : String(error)}`
+      );
+      if (!res.destroyed) {
+        res.destroy(error instanceof Error ? error : new Error(String(error)));
+      }
+    } finally {
+      req.off("aborted", markDisconnected);
+      res.off("close", markDisconnected);
+    }
+  };
+
+/** Runs batched cursor queries over a Mongoose model for streaming CSV exports without unbounded memory use. */
+export const createModelBatchFetcher = <T extends Record<string, unknown>>(params: {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  model: mongoose.Model<any>;
+  baseFilter: Filter;
+  populate?: string | string[] | mongoose.PopulateOptions | mongoose.PopulateOptions[];
+  sortDirection?: 1 | -1;
+  mapRows?: (rows: T[]) => Promise<T[]> | T[];
+}) => {
+  const dir = params.sortDirection ?? -1;
+  const sortObj: Record<string, 1 | -1> = { createdAt: dir, _id: dir };
+  return async (
+    cursorClause: Filter | null,
+    batchSize: number,
+    ctx: CsvStreamContext
+  ): Promise<CsvStreamBatchResult<T>> => {
+    if (ctx.isDisconnected()) return { rows: [] };
+    const filter: Filter = { ...params.baseFilter };
+    if (Array.isArray(params.baseFilter.$and)) {
+      filter.$and = [...(params.baseFilter.$and as Filter[])];
+    }
+    appendAndFilter(filter, cursorClause);
+    const q = params.model.find(filter).sort(sortObj).limit(batchSize);
+    const raw = (await (params.populate ? q.populate(params.populate as mongoose.PopulateOptions[]).lean() : q.lean())) as T[];
+    const rows = params.mapRows && raw.length ? await params.mapRows(raw) : raw;
+    const last = raw[raw.length - 1] as { _id?: unknown; createdAt?: Date | string } | undefined;
+    const lastAnchor =
+      last?._id && mongoose.Types.ObjectId.isValid(String(last._id))
+        ? { _id: new mongoose.Types.ObjectId(String(last._id)), createdAt: last.createdAt }
+        : undefined;
+    return { rows, lastAnchor };
+  };
+};
 
 const parseCsvMatrix = (csvText: string): string[][] => {
   const text = csvText.replace(/^\uFEFF/, "");

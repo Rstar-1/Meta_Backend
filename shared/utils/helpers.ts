@@ -163,6 +163,7 @@ export const mergeObjects = <T extends object>(
 export interface ListQuery {
   page?: string | number;
   limit?: string | number;
+  lastId?: string;
   search?: string;
   isDeleted?: string | boolean;
   isActive?: string | boolean;

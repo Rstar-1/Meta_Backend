@@ -11,29 +11,33 @@ import {
 } from "../../../../../shared/models";
 import {
   AppError,
+  appendAndFilter,
   baseListFilter,
   bulkFilter,
   cache,
+  createModelBatchFetcher,
   CREATOR_POPULATE,
   csvDateValue,
   csvUserLabel,
+  cursorResult,
   emitRealtimeEvent,
-  extractExportRows,
   identifierFilter,
   isObjectId,
   isPermanent,
+  LIST_TIEBREAKER_SORT,
   logger,
   mapCsvRow,
   pagedResult,
   readBulkIds,
+  readCursor,
   readPagination,
   resolveCsvVendor,
+  resolveCursorFilter,
   resolveUserObjectId,
   runCsvBulkUpload,
   searchFilter,
   str,
   toBool,
-  toCsv,
   toNumber,
   type CsvColumn,
   type Filter,
@@ -222,66 +226,70 @@ export const createLead = async (data: LeadBody, createdBy?: string) => {
   return lead;
 };
 
+const buildLeadFilter = async (query: LeadListQuery = {}): Promise<{
+  filter: Filter;
+  vendorFilterScope: Filter | null;
+  creatorScope: Filter | null;
+}> => {
+  const filter: Filter = {
+    ...baseListFilter({ isDeleted: query.isDeleted, isActive: query.publishedStatus ?? query.isActive }),
+    ...searchFilter(query.search, ["id", "name", "mobile", "email", "location", "description", "notes"]),
+  };
+  if (query.severity) filter.severity = str(query.severity).toLowerCase();
+  if (query.category) {
+    const catStr = str(query.category).toLowerCase().trim();
+    const normalizedCat = catStr === "leads" || catStr === "manual" ? "manual" : catStr;
+    filter.category = normalizedCat;
+  }
+
+  const filterVendorMobile = str(query.clientKey || query.vendorMobile || query.vendorBy || query.vendorId);
+  let vendorFilterScope: Filter | null = null;
+  if (filterVendorMobile && filterVendorMobile.toLowerCase() !== "all") {
+    const userOr: Filter[] = [{ mobile: filterVendorMobile }, { id: filterVendorMobile }];
+    if (isObjectId(filterVendorMobile)) userOr.push({ _id: new mongoose.Types.ObjectId(filterVendorMobile) });
+    const vUser = await User.findOne({ $or: userOr, isDeleted: false }).select("_id").lean();
+    const vId = vUser
+      ? new mongoose.Types.ObjectId(vUser._id)
+      : isObjectId(filterVendorMobile)
+        ? new mongoose.Types.ObjectId(filterVendorMobile)
+        : null;
+    vendorFilterScope = vId
+      ? { $or: [{ clientKey: filterVendorMobile }, { vendorBy: vId }, { vendorBy: null, createdBy: vId }] }
+      : { clientKey: filterVendorMobile };
+    appendAndFilter(filter, vendorFilterScope);
+  }
+
+  const creatorScope = await getLeadAccessFilter(query.userId || query.createdBy);
+  appendAndFilter(filter, creatorScope);
+  return { filter, vendorFilterScope, creatorScope };
+};
+
 export const getLeads = async (query: LeadListQuery = {}) => {
   return cache.wrap(
     "leads",
     query as Record<string, unknown>,
     async () => {
-      const filter: Filter = {
-        ...baseListFilter({ isDeleted: query.isDeleted, isActive: query.publishedStatus ?? query.isActive }),
-        ...searchFilter(query.search, ["id", "name", "mobile", "email", "location", "description", "notes"]),
-      };
-      if (query.severity) filter.severity = str(query.severity).toLowerCase();
-      if (query.category) {
-        const catStr = str(query.category).toLowerCase().trim();
-        const normalizedCat = catStr === "leads" || catStr === "manual" ? "manual" : catStr;
-        filter.category = normalizedCat;
-      }
-
-      const filterVendorMobile = str(query.clientKey || query.vendorMobile || query.vendorBy || query.vendorId);
-      let vendorFilterScope: Filter | null = null;
-      if (filterVendorMobile && filterVendorMobile.toLowerCase() !== "all") {
-        const userOr: Filter[] = [{ mobile: filterVendorMobile }, { id: filterVendorMobile }];
-        if (isObjectId(filterVendorMobile)) userOr.push({ _id: new mongoose.Types.ObjectId(filterVendorMobile) });
-        const vUser = await User.findOne({
-          $or: userOr,
-          isDeleted: false,
-        }).lean();
-        const vId = vUser ? new mongoose.Types.ObjectId(vUser._id) : (isObjectId(filterVendorMobile) ? new mongoose.Types.ObjectId(filterVendorMobile) : null);
-        vendorFilterScope = vId
-          ? { $or: [{ clientKey: filterVendorMobile }, { vendorBy: vId }, { vendorBy: null, createdBy: vId }] }
-          : { clientKey: filterVendorMobile };
-
-        if (Array.isArray(filter.$and)) {
-          filter.$and.push(vendorFilterScope);
-        } else if (filter.$or) {
-          const searchOr = filter.$or;
-          delete filter.$or;
-          filter.$and = [{ $or: searchOr }, vendorFilterScope];
-        } else {
-          Object.assign(filter, vendorFilterScope);
-        }
-      }
-
-      const creatorScope = await getLeadAccessFilter(query.userId || query.createdBy);
-      if (creatorScope) {
-        if (filter.$or) {
-          const searchOr = filter.$or;
-          delete filter.$or;
-          filter.$and = [{ $or: searchOr }, creatorScope];
-        } else {
-          Object.assign(filter, creatorScope);
-        }
-      }
-
+      const { filter, vendorFilterScope, creatorScope } = await buildLeadFilter(query);
+      const cursor = readCursor(query.lastId);
       const isLite = toBool(query.lite);
       const paging = readPagination(query, 10, true);
+
+      if (cursor.enabled) {
+        const cursorClause = await resolveCursorFilter(Lead, cursor, -1);
+        appendAndFilter(filter, cursorClause);
+        const q = isLite
+          ? Lead.find(filter).populate("createdBy", CREATOR_POPULATE)
+          : Lead.find(filter).populate("createdBy", CREATOR_POPULATE).populate("vendorBy", CREATOR_POPULATE);
+        const rawLeads = await q.sort(LIST_TIEBREAKER_SORT).limit(paging.limit + 1).lean();
+        return cursorResult("leads", rawLeads, paging.limit);
+      }
+
       const base = isLite
-        ? Lead.find(filter).populate("createdBy", CREATOR_POPULATE).sort({ createdAt: -1 })
+        ? Lead.find(filter).populate("createdBy", CREATOR_POPULATE).sort(LIST_TIEBREAKER_SORT)
         : Lead.find(filter)
             .populate("createdBy", CREATOR_POPULATE)
             .populate("vendorBy", CREATOR_POPULATE)
-            .sort({ createdAt: -1 });
+            .sort(LIST_TIEBREAKER_SORT);
 
       const countMatch: Filter = {
         ...(filter.category ? { category: filter.category } : {}),
@@ -465,9 +473,19 @@ const LEAD_CSV_COLUMNS: CsvColumn[] = [
   { header: "Created At", value: (r) => csvDateValue(r.createdAt) },
 ];
 
-export const exportLeadsCsv = async (query: LeadListQuery = {}) => {
-  const result = await getLeads({ ...query, page: 1, limit: "all" } as LeadListQuery);
-  return toCsv(extractExportRows(result, "leads", query), LEAD_CSV_COLUMNS);
+export const prepareLeadsCsvExport = async (query: LeadListQuery = {}) => {
+  const { filter } = await buildLeadFilter(query);
+  return {
+    columns: LEAD_CSV_COLUMNS,
+    nextBatch: createModelBatchFetcher({
+      model: Lead,
+      baseFilter: filter,
+      populate: [
+        { path: "createdBy", select: CREATOR_POPULATE },
+        { path: "vendorBy", select: CREATOR_POPULATE },
+      ],
+    }),
+  };
 };
 
 const LEAD_CSV_ALIASES: Record<string, string> = {

@@ -5,20 +5,25 @@ import { Role, User, type UserDocument } from "../../../../../shared/models";
 import type { AuthUser } from "../../../../../shared/types/express";
 import {
   AppError,
+  appendAndFilter,
   baseListFilter,
   bulkFilter,
   cache,
+  cursorResult,
   emitRealtimeEvent,
   exactCi,
   identifierFilter,
   isObjectId,
   isPermanent,
+  LIST_TIEBREAKER_SORT,
   mergeObjects,
   pagedResult,
   parseAddress,
   parseSocial,
   readBulkIds,
+  readCursor,
   readPagination,
+  resolveCursorFilter,
   resolveRole,
   ROLE_POPULATE,
   searchFilter,
@@ -228,13 +233,7 @@ export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =
 
         vendorScopeFilter = { $or: vendorOrConditions };
 
-        if (filter.$or) {
-          const searchOr = filter.$or;
-          delete filter.$or;
-          filter.$and = [{ $or: searchOr }, vendorScopeFilter];
-        } else {
-          Object.assign(filter, vendorScopeFilter);
-        }
+        appendAndFilter(filter, vendorScopeFilter);
       } else {
         const roleTerm = str(query.roleId || query.role || query.rolename);
         if (roleTerm && roleTerm !== "all") {
@@ -247,10 +246,22 @@ export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =
         }
       }
 
+      const cursor = readCursor(query.lastId);
       const paging = readPagination(query, 20, true);
+      if (cursor.enabled) {
+        const cursorClause = await resolveCursorFilter(User, cursor, -1);
+        appendAndFilter(filter, cursorClause);
+        const rawUsers = await User.find(filter)
+          .populate("roleId", ROLE_POPULATE)
+          .sort(LIST_TIEBREAKER_SORT)
+          .limit(paging.limit + 1)
+          .lean();
+        return cursorResult("users", rawUsers, paging.limit);
+      }
+
       const listQuery = User.find(filter)
         .populate("roleId", ROLE_POPULATE)
-        .sort({ createdAt: -1 });
+        .sort(LIST_TIEBREAKER_SORT);
 
       const countPipeline = [
         ...(vendorScopeFilter ? [{ $match: vendorScopeFilter }] : []),

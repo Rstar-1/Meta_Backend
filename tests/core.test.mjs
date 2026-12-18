@@ -28,6 +28,11 @@ const { computeReadTime } = require("../dist/services/blog-service/src/modules/b
 const reviewService = require("../dist/services/product-service/src/modules/reviews/review.service.js");
 const githubMedia = require("../dist/shared/integrations/github/github.service.js");
 const roleSeed = require("../dist/shared/seeds/role.seed.js");
+const pagination = require("../dist/shared/utils/pagination.js");
+const csvUtils = require("../dist/shared/utils/csv.js");
+const leadService = require("../dist/services/leads-service/src/modules/leads/lead.service.js");
+const productService = require("../dist/services/product-service/src/modules/products/product.service.js");
+const notificationService = require("../dist/services/notification-service/src/modules/notifications/notification.service.js");
 
 test("shared exports expected models including Ecom_api catalog, blog, and SEO models", () => {
   assert.ok(shared.models.Role);
@@ -875,6 +880,7 @@ test("user-service user list reflects users created by auth-service immediately"
     if (filter.isDeleted === true || filter.isActive === false) return 0;
     return rows.length;
   });
+  t.mock.method(User, "aggregate", async () => []);
 
   cache.clear();
   t.after(() => cache.clear());
@@ -883,6 +889,7 @@ test("user-service user list reflects users created by auth-service immediately"
   assert.equal(initial.users.length, 0);
 
   rows = [{ id: "USER-008", fullname: "Facebook Login User", isActive: true, isDeleted: false }];
+  cache.invalidate("users");
   const refreshed = await userService.getUsers();
   assert.equal(refreshed.users.length, 1);
   assert.equal(refreshed.users[0].id, "USER-008");
@@ -1174,4 +1181,201 @@ test("role.seed seeds 6 default roles when collection is empty and skips when no
   existingCount = 6;
   await roleSeed.seedInitialRoles();
   assert.equal(insertMock.mock.callCount(), 1);
+});
+
+test("cursor pagination preserves limit=all / cap=200, combines $and filters, and skips countDocuments", async (t) => {
+  assert.deepEqual(pagination.readPagination({ limit: "all" }, 10, true), {
+    isPaginated: false,
+    page: 1,
+    limit: 1000,
+    skip: 0,
+  });
+  assert.equal(pagination.readPagination({ limit: 500 }, 10, true).limit, 200);
+  assert.throws(() => pagination.readCursor("not-an-objectid"), /Invalid lastId cursor/);
+
+  const anchorId = "6b178df9f62d219288f93199";
+  const anchorCreatedAt = new Date("2026-12-10T10:00:00.000Z");
+  const baseFilter = { isDeleted: false, $or: [{ name: /alice/i }] };
+  const cursorClause = pagination.buildCreatedAtCursorFilter(anchorCreatedAt, anchorId);
+  pagination.appendAndFilter(baseFilter, cursorClause);
+  assert.ok(Array.isArray(baseFilter.$or));
+  assert.equal(baseFilter.$and.length, 1);
+  assert.deepEqual(Object.keys(baseFilter.$and[0].$or[1]), ["createdAt", "_id"]);
+
+  const { Lead, Product, User, Notification } = shared.models;
+  cache.clear();
+  t.after(() => cache.clear());
+
+  let capturedLeadFilter = null;
+  const leadCountMock = t.mock.method(Lead, "countDocuments", async () => 999);
+  t.mock.method(Lead, "findById", () => ({
+    select: () => ({ lean: async () => ({ _id: anchorId, createdAt: anchorCreatedAt }) }),
+  }));
+  t.mock.method(Lead, "find", (f) => {
+    capturedLeadFilter = f;
+    return {
+      populate() { return this; },
+      sort() { return this; },
+      limit() { return this; },
+      lean: async () => [
+        { _id: "6b178df9f62d219288f93198", id: "LED-002", createdAt: new Date("2026-12-10T09:00:00Z") },
+        { _id: "6b178df9f62d219288f93197", id: "LED-001", createdAt: new Date("2026-12-10T08:00:00Z") },
+      ],
+    };
+  });
+
+  const leadsCursorRes = await leadService.getLeads({ lastId: anchorId, limit: 1, search: "alice" });
+  assert.equal(leadCountMock.mock.callCount(), 0);
+  assert.equal(leadsCursorRes.leads.length, 1);
+  assert.equal(leadsCursorRes.hasMore, true);
+  assert.equal(leadsCursorRes.nextCursor, "6b178df9f62d219288f93198");
+  assert.ok(Array.isArray(capturedLeadFilter.$or));
+  assert.ok(Array.isArray(capturedLeadFilter.$and));
+
+  const prodCountMock = t.mock.method(Product, "countDocuments", async () => 999);
+  t.mock.method(Product, "findById", () => ({
+    select: () => ({ lean: async () => ({ _id: anchorId, createdAt: anchorCreatedAt }) }),
+  }));
+  t.mock.method(Product, "find", () => ({
+    populate() { return this; },
+    sort() { return this; },
+    limit() { return this; },
+    lean: async () => [{ _id: "6b178df9f62d219288f93198", id: "PROD-002" }],
+  }));
+  const prodCursorRes = await productService.getProducts({ lastId: anchorId, limit: 10 });
+  assert.equal(prodCountMock.mock.callCount(), 0);
+  assert.equal(prodCursorRes.hasMore, false);
+  assert.equal(prodCursorRes.nextCursor, null);
+
+  const userCountMock = t.mock.method(User, "countDocuments", async () => 999);
+  t.mock.method(User, "findById", () => ({
+    select: () => ({ lean: async () => ({ _id: anchorId, createdAt: anchorCreatedAt }) }),
+  }));
+  t.mock.method(User, "find", () => ({
+    populate() { return this; },
+    sort() { return this; },
+    limit() { return this; },
+    lean: async () => [{ _id: "6b178df9f62d219288f93198", id: "USER-002" }],
+  }));
+  const userCursorRes = await userService.getUsers({ lastId: anchorId, limit: 10 });
+  assert.equal(userCountMock.mock.callCount(), 0);
+  assert.equal(userCursorRes.users.length, 1);
+
+  let notifCountsCalls = 0;
+  t.mock.method(Notification, "countDocuments", async () => {
+    notifCountsCalls += 1;
+    return 3;
+  });
+  t.mock.method(Notification, "findById", () => ({
+    select: () => ({ lean: async () => ({ _id: anchorId, createdAt: anchorCreatedAt }) }),
+  }));
+  t.mock.method(Notification, "find", () => ({
+    sort() { return this; },
+    limit() { return this; },
+    lean: async () => [{ _id: "6b178df9f62d219288f93198", id: "NTF-001", readBy: [] }],
+  }));
+  const notifCursorRes = await notificationService.getNotifications(
+    { id: "6b178df9f62d219288f93100", role: "admin" },
+    { lastId: anchorId, limit: 10 }
+  );
+  // Only unreadCount runs countDocuments; listFilter countDocuments is skipped in cursor mode.
+  assert.equal(notifCountsCalls, 1);
+  assert.equal(notifCursorRes.notifications.length, 1);
+  assert.equal(notifCursorRes.hasMore, false);
+});
+
+test("createStreamingCsvHandler handles backpressure, client disconnect, and mid-stream error destruction", async () => {
+  const { EventEmitter } = require("node:events");
+  const makeMockRes = () => {
+    const res = new EventEmitter();
+    res.headers = {};
+    res.headersSent = false;
+    res.destroyed = false;
+    res.writableEnded = false;
+    res.chunks = [];
+    res.destroyedWith = null;
+    res.setHeader = (k, v) => { res.headers[k] = v; };
+    res.write = (chunk) => {
+      res.headersSent = true;
+      res.chunks.push(chunk);
+      return true;
+    };
+    res.end = () => { res.writableEnded = true; };
+    res.destroy = (err) => {
+      res.destroyed = true;
+      res.destroyedWith = err;
+    };
+    return res;
+  };
+
+  // 1. Backpressure test
+  const bpReq = new EventEmitter();
+  bpReq.user = { id: "USER-001", role: "admin" };
+  bpReq.query = {};
+  const bpRes = makeMockRes();
+  let writeCount = 0;
+  bpRes.write = (chunk) => {
+    bpRes.headersSent = true;
+    bpRes.chunks.push(chunk);
+    writeCount += 1;
+    if (writeCount === 2) {
+      queueMicrotask(() => bpRes.emit("drain"));
+      return false;
+    }
+    return true;
+  };
+  let batchIdx = 0;
+  const bpHandler = csvUtils.createStreamingCsvHandler("test.csv", async () => ({
+    columns: [{ header: "ID", value: (r) => r.id }],
+    batchSize: 1,
+    nextBatch: async () => {
+      batchIdx += 1;
+      if (batchIdx === 1) return { rows: [{ _id: "6b178df9f62d219288f93101", id: "R1" }], lastAnchor: { _id: "6b178df9f62d219288f93101" } };
+      if (batchIdx === 2) return { rows: [{ _id: "6b178df9f62d219288f93102", id: "R2" }], lastAnchor: { _id: "6b178df9f62d219288f93102" } };
+      return { rows: [] };
+    },
+  }));
+  await bpHandler(bpReq, bpRes, () => {});
+  assert.equal(bpRes.writableEnded, true);
+  assert.match(bpRes.chunks.join(""), /ID\r\nR1\r\nR2/);
+
+  // 2. Client disconnect stops batching
+  const dcReq = new EventEmitter();
+  dcReq.user = { id: "USER-001", role: "admin" };
+  dcReq.query = {};
+  const dcRes = makeMockRes();
+  let dcBatches = 0;
+  const dcHandler = csvUtils.createStreamingCsvHandler("test.csv", async () => ({
+    columns: [{ header: "ID", value: (r) => r.id }],
+    batchSize: 1,
+    nextBatch: async () => {
+      dcBatches += 1;
+      if (dcBatches === 1) {
+        queueMicrotask(() => dcRes.emit("close"));
+        return { rows: [{ _id: "6b178df9f62d219288f93101", id: "R1" }], lastAnchor: { _id: "6b178df9f62d219288f93101" } };
+      }
+      return { rows: [{ _id: "6b178df9f62d219288f93102", id: "R2" }] };
+    },
+  }));
+  await dcHandler(dcReq, dcRes, () => {});
+  assert.equal(dcBatches, 1);
+  assert.equal(dcRes.writableEnded, false);
+
+  // 3. Error after headers sent destroys stream rather than calling res.end()
+  const errReq = new EventEmitter();
+  errReq.user = { id: "USER-001", role: "admin" };
+  errReq.query = {};
+  const errRes = makeMockRes();
+  const errHandler = csvUtils.createStreamingCsvHandler("test.csv", async () => ({
+    columns: [{ header: "ID", value: (r) => r.id }],
+    nextBatch: async () => {
+      throw new Error("DB cursor failed mid-stream");
+    },
+  }));
+  let nextErr = null;
+  await errHandler(errReq, errRes, (e) => { nextErr = e; });
+  assert.equal(nextErr, null);
+  assert.equal(errRes.writableEnded, false);
+  assert.equal(errRes.destroyed, true);
+  assert.match(errRes.destroyedWith.message, /DB cursor failed mid-stream/);
 });

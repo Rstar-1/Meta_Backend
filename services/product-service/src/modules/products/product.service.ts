@@ -8,27 +8,32 @@ import {
 } from "../../../../../shared/models";
 import {
   AppError,
+  appendAndFilter,
   baseListFilter,
   bulkFilter,
   cache,
+  createModelBatchFetcher,
   CREATOR_POPULATE,
   csvCategoryLabel,
   csvDateValue,
   csvUserLabel,
+  cursorResult,
   emitRealtimeEvent,
   exactCi,
-  extractExportRows,
   identifierFilter,
   isObjectId,
   isPermanent,
+  LIST_TIEBREAKER_SORT,
   logger,
   mapCsvRow,
   mergeScopeFilter,
   pagedResult,
   parseList,
   readBulkIds,
+  readCursor,
   readPagination,
   resolveCsvVendor,
+  resolveCursorFilter,
   resolveUserObjectId,
   resolveVendorField,
   resolveVendorScopeFilter,
@@ -36,7 +41,6 @@ import {
   searchFilter,
   str,
   toBool,
-  toCsv,
   toNumber,
   type CsvColumn,
   type Filter,
@@ -148,38 +152,54 @@ export const createProduct = async (data: ProductBody, createdBy?: string) => {
   return product;
 };
 
+const buildProductFilter = async (query: ProductListQuery = {}): Promise<Filter> => {
+  const filter: Filter = {
+    ...baseListFilter(query),
+    ...searchFilter(query.search, ["id", "productName", "shortDesc", "description"]),
+  };
+
+  const [vendorScope, catDoc] = await Promise.all([
+    resolveVendorScopeFilter(query),
+    query.categoryId && !isObjectId(query.categoryId)
+      ? ProductCategory.findOne({ id: query.categoryId }).select("_id").lean()
+      : Promise.resolve(null),
+  ]);
+  mergeScopeFilter(filter, vendorScope);
+
+  if (query.categoryId) {
+    filter.categoryId = isObjectId(query.categoryId)
+      ? new mongoose.Types.ObjectId(query.categoryId)
+      : (catDoc?._id ?? new mongoose.Types.ObjectId());
+  }
+  if (query.severity) filter.severity = validateProductSeverity(query.severity);
+  if (query.isTrending !== undefined) filter.isTrending = toBool(query.isTrending);
+  if (query.stockStatus !== undefined) filter.stockStatus = toBool(query.stockStatus);
+  return filter;
+};
+
 export const getProducts = async (query: ProductListQuery = {}) =>
   cache.wrap(
     CACHE_NS,
     { ...query },
     async () => {
-      const filter: Filter = {
-        ...baseListFilter(query),
-        ...searchFilter(query.search, ["id", "productName", "shortDesc", "description"]),
-      };
-
-      const [vendorScope, catDoc] = await Promise.all([
-        resolveVendorScopeFilter(query),
-        query.categoryId && !isObjectId(query.categoryId)
-          ? ProductCategory.findOne({ id: query.categoryId }).select("_id").lean()
-          : Promise.resolve(null),
-      ]);
-      mergeScopeFilter(filter, vendorScope);
-
-      if (query.categoryId) {
-        filter.categoryId = isObjectId(query.categoryId)
-          ? new mongoose.Types.ObjectId(query.categoryId)
-          : (catDoc?._id ?? new mongoose.Types.ObjectId());
-      }
-      if (query.severity) filter.severity = validateProductSeverity(query.severity);
-      if (query.isTrending !== undefined) filter.isTrending = toBool(query.isTrending);
-      if (query.stockStatus !== undefined) filter.stockStatus = toBool(query.stockStatus);
-
+      const filter = await buildProductFilter(query);
       const isLite = toBool(query.lite);
-      const paging = readPagination(query, 10, false);
+      const cursor = readCursor(query.lastId);
+      const paging = readPagination(query, 10, cursor.enabled);
+
+      if (cursor.enabled) {
+        const cursorClause = await resolveCursorFilter(Product, cursor, -1);
+        appendAndFilter(filter, cursorClause);
+        const q = isLite
+          ? Product.find(filter).select("id productName isActive isDeleted createdBy vendorBy createdAt")
+          : Product.find(filter).populate(LIST_POPULATE);
+        const rawProducts = await q.sort(LIST_TIEBREAKER_SORT).limit(paging.limit + 1).lean();
+        return cursorResult("products", rawProducts, paging.limit);
+      }
+
       const base = isLite
-        ? Product.find(filter).select("id productName isActive isDeleted createdBy vendorBy createdAt").sort({ createdAt: -1 })
-        : Product.find(filter).populate(LIST_POPULATE).sort({ createdAt: -1 });
+        ? Product.find(filter).select("id productName isActive isDeleted createdBy vendorBy createdAt").sort(LIST_TIEBREAKER_SORT)
+        : Product.find(filter).populate(LIST_POPULATE).sort(LIST_TIEBREAKER_SORT);
       const [products, total] = await Promise.all([
         (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
         paging.isPaginated ? Product.countDocuments(filter) : Promise.resolve(0),
@@ -357,10 +377,14 @@ const PRODUCT_CSV_COLUMNS: CsvColumn[] = [
   { header: "Created At", value: (r) => csvDateValue(r.createdAt) },
 ];
 
-export const exportProductsCsv = async (query: ProductListQuery = {}) => {
-  const result = await getProducts({ ...query, page: 1, limit: "all" } as ProductListQuery);
-  return toCsv(extractExportRows(result, "products", query), PRODUCT_CSV_COLUMNS);
-};
+export const prepareProductsCsvExport = async (query: ProductListQuery = {}) => ({
+  columns: PRODUCT_CSV_COLUMNS,
+  nextBatch: createModelBatchFetcher({
+    model: Product,
+    baseFilter: await buildProductFilter(query),
+    populate: LIST_POPULATE,
+  }),
+});
 
 const PRODUCT_CSV_ALIASES: Record<string, string> = {
   productname: "productName",
