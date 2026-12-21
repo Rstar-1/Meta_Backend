@@ -16,3 +16,6 @@ export * from "./Notification.model";
 export * from "./Schedule.model";
 export * from "./Company.model";
 export * from "./Employee.model";
+export * from "./AccountCompany.model";
+export * from "./AccountTransaction.model";
+export * from "./AccountInvoice.model";

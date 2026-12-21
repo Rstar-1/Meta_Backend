@@ -15,4 +15,5 @@ export const SERVICES = {
   notification: { name: "notification-service", url: GATEWAY_ENV.NOTIFICATION_SERVICE_URL, port: 8014 },
   scheduler: { name: "scheduler-service", url: GATEWAY_ENV.SCHEDULER_SERVICE_URL, port: 8015 },
   hr: { name: "hr-service", url: GATEWAY_ENV.HR_SERVICE_URL, port: 8016 },
+  account: { name: "account-service", url: GATEWAY_ENV.ACCOUNT_SERVICE_URL, port: 8018 },
 } as const;

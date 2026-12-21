@@ -46,8 +46,35 @@ export const getOverview: ApiHandler<EmptyParams, never, GithubOverviewQuery> = 
 
 export const getRepos: ApiHandler<EmptyParams, never, GithubReposQuery> = async (req, res, next) => {
   try {
-    const data = await service.getRepos(req.query, readTokenOverride(req), readProjectId(req));
+    const data = await service.getReposTab(req.query, readTokenOverride(req), readProjectId(req));
     successResponse(res, data, "GitHub repositories fetched");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getPulls: ApiHandler<EmptyParams, never, GithubOverviewQuery> = async (req, res, next) => {
+  try {
+    const data = await service.getPullsTab(req.query, readTokenOverride(req), readProjectId(req));
+    successResponse(res, data, "GitHub pull requests fetched");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getIssues: ApiHandler<EmptyParams, never, GithubOverviewQuery> = async (req, res, next) => {
+  try {
+    const data = await service.getIssuesTab(req.query, readTokenOverride(req), readProjectId(req));
+    successResponse(res, data, "GitHub issues fetched");
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getWorkflows: ApiHandler<EmptyParams, never, GithubOverviewQuery> = async (req, res, next) => {
+  try {
+    const data = await service.getWorkflowsTab(req.query, readTokenOverride(req), readProjectId(req));
+    successResponse(res, data, "GitHub workflows fetched");
   } catch (error) {
     next(error);
   }

@@ -299,7 +299,7 @@ const splitFullName = (repoObj: GithubRepoRecord, fallbackOwner: string) => {
   };
 };
 
-export const getOverview = async (
+const resolveTargetRepos = async (
   query: GithubOverviewQuery = {},
   tokenOverride?: string,
   projectId?: string
@@ -331,53 +331,111 @@ export const getOverview = async (
     }
   }
 
+  return { cfg, repos };
+};
+
+const classifyPullState = (p: Record<string, unknown>): "open" | "draft" | "merged" | "closed" => {
+  if (p.merged_at) return "merged";
+  const st = str(p.state).toLowerCase();
+  if (st === "open") return p.draft ? "draft" : "open";
+  return "closed";
+};
+
+const summarizePulls = (pulls: Array<Record<string, unknown>>) => {
+  let open = 0;
+  let draft = 0;
+  let merged = 0;
+  let closed = 0;
+  for (const p of pulls) {
+    const kind = classifyPullState(p);
+    if (kind === "open") open += 1;
+    else if (kind === "draft") draft += 1;
+    else if (kind === "merged") merged += 1;
+    else closed += 1;
+  }
+  return { total: pulls.length, open, draft, merged, closed };
+};
+
+const summarizeIssues = (issues: Array<Record<string, unknown>>) => {
+  const open = issues.filter((i) => str(i.state).toLowerCase() === "open").length;
+  return { total: issues.length, open, closed: issues.length - open };
+};
+
+const summarizeWorkflows = (workflows: Array<Record<string, unknown>>) => {
+  let success = 0;
+  let failed = 0;
+  let running = 0;
+  for (const w of workflows) {
+    const conclusion = str(w.conclusion).toLowerCase();
+    const status = str(w.status).toLowerCase();
+    if (conclusion === "success") success += 1;
+    else if (["failure", "timed_out", "action_required", "startup_failure", "cancelled"].includes(conclusion)) failed += 1;
+    else if (["in_progress", "queued", "waiting", "requested", "pending"].includes(status)) running += 1;
+  }
+  const completed = success + failed;
+  return {
+    total: workflows.length,
+    success,
+    failed,
+    running,
+    successRate: completed > 0 ? Math.round((success / completed) * 100) : 0,
+  };
+};
+
+const attachRepoFromSearch = (item: Record<string, unknown>, fallbackOwner: string): Record<string, unknown> => {
+  const repoUrl = str(item.repository_url);
+  const fullName = repoUrl ? repoUrl.replace(/^.*\/repos\//i, "") : fallbackOwner;
+  return { ...item, repository: fullName };
+};
+
+const collectAcrossRepos = async (
+  cfg: { token: string; owner: string; repo: string },
+  repos: GithubRepoRecord[],
+  sections: { pulls?: boolean; issues?: boolean; workflows?: boolean }
+) => {
   const targetRepos = repos.slice(0, 10);
   const errors: Record<string, string> = {};
-
-  const attachRepoFromSearch = (item: Record<string, unknown>): Record<string, unknown> => {
-    const repoUrl = str(item.repository_url);
-    const fullName = repoUrl ? repoUrl.replace(/^.*\/repos\//i, "") : cfg.owner;
-    return { ...item, repository: fullName };
-  };
-
   const canSearchAllOwnerRepos = Boolean(cfg.owner && !cfg.repo && repos.length > 5);
+
   const [searchPullsRes, searchIssuesRes] = canSearchAllOwnerRepos
     ? await Promise.all([
-        safeSection(
-          async () =>
-            normalizeList<Record<string, unknown>>(
-              await githubRequest<unknown>("/search/issues", {
-                tokenOverride: cfg.token,
-                query: { q: `user:${cfg.owner} is:pr`, sort: "updated", order: "desc", per_page: 50 },
-              })
-            ).map(attachRepoFromSearch),
-          [] as Record<string, unknown>[]
-        ),
-        safeSection(
-          async () =>
-            normalizeList<Record<string, unknown>>(
-              await githubRequest<unknown>("/search/issues", {
-                tokenOverride: cfg.token,
-                query: { q: `user:${cfg.owner} is:issue`, sort: "updated", order: "desc", per_page: 50 },
-              })
-            ).map(attachRepoFromSearch),
-          [] as Record<string, unknown>[]
-        ),
+        sections.pulls
+          ? safeSection(
+              async () =>
+                normalizeList<Record<string, unknown>>(
+                  await githubRequest<unknown>("/search/issues", {
+                    tokenOverride: cfg.token,
+                    query: { q: `user:${cfg.owner} is:pr`, sort: "updated", order: "desc", per_page: 50 },
+                  })
+                ).map((item) => attachRepoFromSearch(item, cfg.owner)),
+              [] as Record<string, unknown>[]
+            )
+          : Promise.resolve({ ok: true, data: [] as Record<string, unknown>[] }),
+        sections.issues
+          ? safeSection(
+              async () =>
+                normalizeList<Record<string, unknown>>(
+                  await githubRequest<unknown>("/search/issues", {
+                    tokenOverride: cfg.token,
+                    query: { q: `user:${cfg.owner} is:issue`, sort: "updated", order: "desc", per_page: 50 },
+                  })
+                ).map((item) => attachRepoFromSearch(item, cfg.owner)),
+              [] as Record<string, unknown>[]
+            )
+          : Promise.resolve({ ok: true, data: [] as Record<string, unknown>[] }),
       ])
     : [
         { ok: false, data: [] as Record<string, unknown>[] },
         { ok: false, data: [] as Record<string, unknown>[] },
       ];
 
-  const needPerRepoPulls = !searchPullsRes.ok;
-  const needPerRepoIssues = !searchIssuesRes.ok;
+  const needPerRepoPulls = Boolean(sections.pulls && !searchPullsRes.ok);
+  const needPerRepoIssues = Boolean(sections.issues && !searchIssuesRes.ok);
 
   const activityResults = await Promise.all(
     targetRepos.map(async (repoObj) => {
       const { owner, name, fullName } = splitFullName(repoObj, cfg.owner);
-      if (!owner || !name) {
-        return { pulls: [], issues: [], workflows: [] };
-      }
+      if (!owner || !name) return { pulls: [], issues: [], workflows: [] };
       const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 
       const [pullsRes, issuesRes, workflowsRes] = await Promise.all([
@@ -407,41 +465,146 @@ export const getOverview = async (
               [] as Record<string, unknown>[]
             )
           : Promise.resolve({ ok: true, data: [] as Record<string, unknown>[] }),
-        safeSection(
-          async () =>
-            normalizeList<Record<string, unknown>>(
-              await githubRequest<unknown>(`${repoPath}/actions/runs`, {
-                tokenOverride: cfg.token,
-                query: { per_page: 10 },
-              })
-            ).map((item) => ({ ...item, repository: fullName })),
-          [] as Record<string, unknown>[]
-        ),
+        sections.workflows
+          ? safeSection(
+              async () =>
+                normalizeList<Record<string, unknown>>(
+                  await githubRequest<unknown>(`${repoPath}/actions/runs`, {
+                    tokenOverride: cfg.token,
+                    query: { per_page: 10 },
+                  })
+                ).map((item) => ({ ...item, repository: fullName })),
+              [] as Record<string, unknown>[]
+            )
+          : Promise.resolve({ ok: true, data: [] as Record<string, unknown>[] }),
       ]);
 
-      if (!pullsRes.ok && "error" in pullsRes && typeof pullsRes.error === "string" && pullsRes.error) {
+      if (sections.pulls && !pullsRes.ok && "error" in pullsRes && typeof pullsRes.error === "string" && pullsRes.error) {
         errors[`${fullName}:pulls`] = pullsRes.error;
       }
-      if (!issuesRes.ok && "error" in issuesRes && typeof issuesRes.error === "string" && issuesRes.error) {
+      if (sections.issues && !issuesRes.ok && "error" in issuesRes && typeof issuesRes.error === "string" && issuesRes.error) {
         errors[`${fullName}:issues`] = issuesRes.error;
       }
-      if (!workflowsRes.ok && workflowsRes.error) errors[`${fullName}:workflows`] = workflowsRes.error;
+      if (sections.workflows && !workflowsRes.ok && "error" in workflowsRes && typeof workflowsRes.error === "string" && workflowsRes.error) {
+        errors[`${fullName}:workflows`] = workflowsRes.error;
+      }
 
-      return {
-        pulls: pullsRes.data,
-        issues: issuesRes.data,
-        workflows: workflowsRes.data,
-      };
+      return { pulls: pullsRes.data, issues: issuesRes.data, workflows: workflowsRes.data };
     })
   );
 
-  const pulls = sortByTimestampDesc(
-    needPerRepoPulls ? activityResults.flatMap((r) => r.pulls) : searchPullsRes.data
-  ).slice(0, 50);
-  const issues = sortByTimestampDesc(
-    needPerRepoIssues ? activityResults.flatMap((r) => r.issues) : searchIssuesRes.data
-  ).slice(0, 50);
-  const workflows = sortByTimestampDesc(activityResults.flatMap((r) => r.workflows)).slice(0, 50);
+  const pulls = sections.pulls
+    ? sortByTimestampDesc(needPerRepoPulls ? activityResults.flatMap((r) => r.pulls) : searchPullsRes.data).slice(0, 50)
+    : [];
+  const issues = sections.issues
+    ? sortByTimestampDesc(needPerRepoIssues ? activityResults.flatMap((r) => r.issues) : searchIssuesRes.data).slice(0, 50)
+    : [];
+  const workflows = sections.workflows
+    ? sortByTimestampDesc(activityResults.flatMap((r) => r.workflows)).slice(0, 50)
+    : [];
+
+  return { pulls, issues, workflows, errors };
+};
+
+export const getReposTab = async (
+  query: GithubReposQuery = {},
+  tokenOverride?: string,
+  projectId?: string
+) => {
+  const { cfg, repos } = await resolveTargetRepos(query, tokenOverride, projectId);
+  const publicReposCount = repos.filter((r) => !r.private).length;
+  const totalStars = repos.reduce((s, r) => s + (Number(r.stargazers_count) || 0), 0);
+  const totalForks = repos.reduce((s, r) => s + (Number(r.forks_count) || 0), 0);
+  return {
+    configured: Boolean(cfg.token || cfg.owner),
+    hasToken: Boolean(cfg.token),
+    source: cfg.source,
+    project: cfg.project,
+    owner: cfg.owner || null,
+    summary: {
+      total: repos.length,
+      reposCount: repos.length,
+      public: publicReposCount,
+      publicReposCount,
+      private: repos.length - publicReposCount,
+      totalStars,
+      totalForks,
+    },
+    repos,
+    fetchedAt: new Date().toISOString(),
+  };
+};
+
+export const getPullsTab = async (
+  query: GithubOverviewQuery = {},
+  tokenOverride?: string,
+  projectId?: string
+) => {
+  const { cfg, repos } = await resolveTargetRepos(query, tokenOverride, projectId);
+  const { pulls, errors } = await collectAcrossRepos(cfg, repos, { pulls: true });
+  return {
+    configured: Boolean(cfg.token || cfg.owner),
+    owner: cfg.owner || null,
+    project: cfg.project,
+    summary: summarizePulls(pulls),
+    pulls,
+    errors,
+    fetchedAt: new Date().toISOString(),
+  };
+};
+
+export const getIssuesTab = async (
+  query: GithubOverviewQuery = {},
+  tokenOverride?: string,
+  projectId?: string
+) => {
+  const { cfg, repos } = await resolveTargetRepos(query, tokenOverride, projectId);
+  const { issues, errors } = await collectAcrossRepos(cfg, repos, { issues: true });
+  return {
+    configured: Boolean(cfg.token || cfg.owner),
+    owner: cfg.owner || null,
+    project: cfg.project,
+    summary: summarizeIssues(issues),
+    issues,
+    errors,
+    fetchedAt: new Date().toISOString(),
+  };
+};
+
+export const getWorkflowsTab = async (
+  query: GithubOverviewQuery = {},
+  tokenOverride?: string,
+  projectId?: string
+) => {
+  const { cfg, repos } = await resolveTargetRepos(query, tokenOverride, projectId);
+  const { workflows, errors } = await collectAcrossRepos(cfg, repos, { workflows: true });
+  return {
+    configured: Boolean(cfg.token || cfg.owner),
+    owner: cfg.owner || null,
+    project: cfg.project,
+    summary: summarizeWorkflows(workflows),
+    workflows,
+    errors,
+    fetchedAt: new Date().toISOString(),
+  };
+};
+
+export const getOverview = async (
+  query: GithubOverviewQuery = {},
+  tokenOverride?: string,
+  projectId?: string
+) => {
+  const { cfg, repos } = await resolveTargetRepos(query, tokenOverride, projectId);
+  const { pulls, issues, workflows, errors } = await collectAcrossRepos(cfg, repos, {
+    pulls: true,
+    issues: true,
+    workflows: true,
+  });
+
+  const prSummary = summarizePulls(pulls);
+  const issueSummary = summarizeIssues(issues);
+  const wfSummary = summarizeWorkflows(workflows);
+  const publicReposCount = repos.filter((r) => !r.private).length;
 
   return {
     configured: Boolean(cfg.token || cfg.owner),
@@ -453,12 +616,22 @@ export const getOverview = async (
     configuredRepo: cfg.configuredRepo || null,
     summary: {
       reposCount: repos.length,
-      publicReposCount: repos.filter((r) => !r.private).length,
-      pullsCount: pulls.length,
-      openPullsCount: pulls.filter((p) => String(p.state || "").toLowerCase() === "open").length,
-      issuesCount: issues.length,
-      openIssuesCount: issues.filter((i) => String(i.state || "").toLowerCase() === "open").length,
-      workflowsCount: workflows.length,
+      publicReposCount,
+      privateReposCount: repos.length - publicReposCount,
+      pullsCount: prSummary.total,
+      openPullsCount: prSummary.open + prSummary.draft,
+      openOnlyPullsCount: prSummary.open,
+      draftPullsCount: prSummary.draft,
+      mergedPullsCount: prSummary.merged,
+      closedPullsCount: prSummary.closed,
+      issuesCount: issueSummary.total,
+      openIssuesCount: issueSummary.open,
+      closedIssuesCount: issueSummary.closed,
+      workflowsCount: wfSummary.total,
+      successWorkflowsCount: wfSummary.success,
+      failedWorkflowsCount: wfSummary.failed,
+      runningWorkflowsCount: wfSummary.running,
+      workflowSuccessRate: wfSummary.successRate,
     },
     repos,
     pulls,

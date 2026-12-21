@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  accountProxy,
   authProxy,
   blogProxy,
   builderProxy,
@@ -45,5 +46,7 @@ router.use("/api/schedules", schedulerProxy);
 router.use("/api/companies", hrProxy);
 router.use("/api/employees", hrProxy);
 router.use("/api/hr", hrProxy);
+router.use("/api/account", accountProxy);
+router.use("/api/accountant", accountProxy);
 
 export default router;

@@ -12,3 +12,4 @@ export * from "./location.proxy";
 export * from "./notification.proxy";
 export * from "./scheduler.proxy";
 export * from "./hr.proxy";
+export * from "./account.proxy";
