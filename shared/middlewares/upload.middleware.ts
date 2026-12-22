@@ -90,7 +90,7 @@ export const resolveBase64Images = async (
         );
       }
 
-      for (const field of ["shopPhoto", "gstCertificate", "panCard", "avatar", "bannerImageUrl"]) {
+      for (const field of ["shopPhoto", "gstCertificate", "panCard", "avatar", "bannerImageUrl", "alternatelogo"]) {
         const rawField = req.body[field];
         if (typeof rawField === "string" && rawField.startsWith("data:image/")) {
           tasks.push(
@@ -196,6 +196,19 @@ const socialMulter = multer({
     cb(null, true);
   },
 });
+
+export const uploadCmsMedia: RequestHandler = (req: Request, res: Response, next: NextFunction): void => {
+  socialMulter.single("image")(req, res, async (err) => {
+    if (err) return next(err);
+    try {
+      await processGitHubUploads(req);
+      await resolveBase64Images(req, res, () => {});
+      next();
+    } catch (e) {
+      next(e);
+    }
+  });
+};
 
 export const uploadSocialMedia: RequestHandler = (req: Request, res: Response, next: NextFunction): void => {
   if (!req.is("multipart/form-data")) {

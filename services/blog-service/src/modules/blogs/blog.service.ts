@@ -76,13 +76,16 @@ const findBlog = async (identifier: string) => {
   return blog;
 };
 
-const resolveCategoryId = async (identifier: unknown) => {
+const resolveCategoryId = async (identifier: unknown, vendorById?: unknown) => {
   const value = str(identifier);
   if (!value) throw AppError.badRequest("Category ID is required");
-  const category = await BlogCategory.findOne({
+  const baseFilter = {
     ...identifierFilter(value, (v) => [{ categoryName: exactCi(v) }]),
     isDeleted: false,
-  });
+  };
+  const category =
+    (vendorById ? await BlogCategory.findOne({ ...baseFilter, vendorBy: vendorById }) : null) ||
+    (await BlogCategory.findOne(baseFilter));
   if (!category) throw AppError.badRequest("Category not found or inactive");
   return category._id;
 };
@@ -97,13 +100,13 @@ export const createBlog = async (data: BlogBody, createdBy?: string) => {
   if (!description) throw AppError.badRequest("Blog description is required");
 
   const id = str(data.id);
-  const [categoryId, existingId, creatorId, vendorById] = await Promise.all([
-    resolveCategoryId(data.categoryId),
+  const [existingId, creatorId, vendorById] = await Promise.all([
     id ? Blog.exists({ id }) : Promise.resolve(null),
     resolveUserObjectId(createdBy),
     resolveVendorField(data),
   ]);
   if (existingId) throw AppError.conflict(`Blog with ID ${id} already exists`);
+  const categoryId = await resolveCategoryId(data.categoryId, vendorById);
 
   const blog = await Blog.create({
     ...(id ? { id } : {}),

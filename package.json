@@ -24,6 +24,7 @@
     "scheduler:start": "node dist/services/scheduler-service/server.js",
     "hr:start": "node dist/services/hr-service/server.js",
     "account:start": "node dist/services/account-service/server.js",
+    "cms:start": "node dist/services/cms-service/server.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs"
   },

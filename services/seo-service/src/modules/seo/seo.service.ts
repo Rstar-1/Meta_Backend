@@ -68,11 +68,15 @@ export const createSeo = async (data: SeoBody, createdBy?: string) => {
   if (!path) throw AppError.badRequest("URL path is required");
 
   const vendorById = await resolveVendorField(data);
-  const existing = await SEO.findOne({ $or: [{ name }, { path }] });
+  const existing = await SEO.findOne({
+    $or: [{ name }, { path }],
+    vendorBy: vendorById ?? null,
+  });
   if (existing) {
     if (!existing.isDeleted) throw AppError.conflict(`SEO config for "${name}" or path "${path}" already exists`);
     existing.isDeleted = false;
     existing.isActive = data.isActive !== undefined ? toBool(data.isActive) : true;
+    if (data.page !== undefined) existing.page = str(data.page);
     if (data.title !== undefined) existing.title = str(data.title);
     if (data.description !== undefined) existing.description = str(data.description);
     if (data.keywords !== undefined) existing.keywords = str(data.keywords);
@@ -171,11 +175,11 @@ export const getSeoByPath = async (urlPath: unknown) => {
 };
 
 export const updateSeo = async (identifier: string, data: SeoBody) => {
-  const seo = await findSeo(identifier);
+  const [seo, vendorById] = await Promise.all([findSeo(identifier), resolveVendorField(data)]);
 
   const name = str(data.name).toLowerCase();
   if (name) {
-    if (await SEO.exists({ name, _id: { $ne: seo._id }, isDeleted: false })) {
+    if (await SEO.exists({ name, vendorBy: vendorById !== undefined ? vendorById : (seo.vendorBy ?? null), _id: { $ne: seo._id }, isDeleted: false })) {
       throw AppError.conflict(`SEO configuration with name "${name}" already exists`);
     }
     seo.name = name;
@@ -190,7 +194,6 @@ export const updateSeo = async (identifier: string, data: SeoBody) => {
   if (data.type !== undefined) seo.type = validateSeoType(data.type);
   if (data.noindex !== undefined) seo.noindex = toBool(data.noindex);
   if (data.breadcrumbs !== undefined) seo.set("breadcrumbs", parseBreadcrumbs(data.breadcrumbs));
-  const vendorById = await resolveVendorField(data);
   if (vendorById !== undefined) seo.vendorBy = vendorById;
   if (data.isActive !== undefined) seo.isActive = toBool(data.isActive);
   if (data.isDeleted !== undefined) seo.isDeleted = toBool(data.isDeleted);
@@ -304,6 +307,23 @@ export const bulkUploadSeoCsv = (rows: Record<string, unknown>[], createdBy?: st
     const mapped = mapCsvRow(raw, SEO_CSV_ALIASES);
     delete mapped.id;
     delete mapped.ID;
+    if (mapped.path && typeof mapped.path === "string" && !mapped.path.startsWith("/") && !/^https?:\/\//i.test(mapped.path)) {
+      mapped.path = `/${mapped.path.trim()}`;
+    }
+    if (!str(mapped.name)) {
+      const base = str(mapped.page || mapped.path).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      if (base) mapped.name = base;
+    }
     if (mapped.vendorBy) mapped.vendorBy = await resolveCsvVendor(mapped.vendorBy);
+
+    const name = str(mapped.name).toLowerCase();
+    const path = str(mapped.path);
+    const vendorBy = mapped.vendorBy ?? null;
+    if (name && path) {
+      const existing = await SEO.findOne({ $or: [{ name }, { path }], vendorBy, isDeleted: false });
+      if (existing) {
+        return updateSeo(String(existing._id), mapped as SeoBody);
+      }
+    }
     return createSeo(mapped as SeoBody, createdBy);
   });

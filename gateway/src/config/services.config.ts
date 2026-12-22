@@ -16,4 +16,5 @@ export const SERVICES = {
   scheduler: { name: "scheduler-service", url: GATEWAY_ENV.SCHEDULER_SERVICE_URL, port: 8015 },
   hr: { name: "hr-service", url: GATEWAY_ENV.HR_SERVICE_URL, port: 8016 },
   account: { name: "account-service", url: GATEWAY_ENV.ACCOUNT_SERVICE_URL, port: 8018 },
+  cms: { name: "cms-service", url: GATEWAY_ENV.CMS_SERVICE_URL, port: 8019 },
 } as const;

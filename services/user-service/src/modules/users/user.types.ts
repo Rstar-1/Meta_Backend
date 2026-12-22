@@ -27,6 +27,8 @@ export interface CreateUserBody {
   password?: string;
   pass?: string;
   image?: string;
+  alternatelogo?: string;
+  config?: unknown;
   address?: unknown;
   social?: unknown;
   documents?: Record<string, string | undefined> | null;
@@ -44,6 +46,8 @@ export interface UpdateUserBody {
   email?: string;
   mobile?: string;
   image?: string;
+  alternatelogo?: string;
+  config?: unknown;
   password?: string;
   address?: unknown;
   social?: unknown;
@@ -57,5 +61,5 @@ export interface UpdateUserBody {
   isDeleted?: boolean | string;
 }
 
-export type DocumentField = "image" | "gstCertificate" | "panCard" | "shopPhoto";
+export type DocumentField = "image" | "alternatelogo" | "gstCertificate" | "panCard" | "shopPhoto";
 export type UploadedDocuments = Partial<Record<DocumentField, Express.Multer.File[]>>;

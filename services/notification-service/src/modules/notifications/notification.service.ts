@@ -25,6 +25,7 @@ const SERVICE_TARGETS: Record<string, { url: string; path: string; label: string
   Blog: { url: ENV.BLOG_SERVICE_URL, path: "/api/blogs", label: "Blog" },
   BlogCategory: { url: ENV.BLOG_SERVICE_URL, path: "/api/blog-categories", label: "Blog Category" },
   SEO: { url: ENV.SEO_SERVICE_URL, path: "/api/seo", label: "SEO" },
+  CmsPage: { url: ENV.CMS_SERVICE_URL, path: "/api/cms", label: "CMS Page" },
   Lead: { url: ENV.LEADS_SERVICE_URL, path: "/api/leads", label: "Lead" },
   Location: { url: ENV.LOCATION_SERVICE_URL, path: "/api/locations", label: "Location" },
   User: { url: ENV.USER_SERVICE_URL, path: "/api/users", label: "User" },

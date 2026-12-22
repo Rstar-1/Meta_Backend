@@ -6,13 +6,16 @@ import type { CreateUserBody, UpdateUserBody, UploadedDocuments, UserListQuery }
 import * as service from "./user.service";
 import { validateCreateUser, validateUpdateUser } from "./user.validation";
 
-const applyUploadedMedia = <T extends { image?: string; documents?: unknown }>(
+const applyUploadedMedia = <T extends { image?: string; alternatelogo?: string; documents?: unknown }>(
   req: { files?: unknown },
   body: T
 ): T => {
   const files = req.files as UploadedDocuments | undefined;
   const image = fileUrl(files?.image?.[0]);
   if (image) body.image = image;
+
+  const alternatelogo = fileUrl(files?.alternatelogo?.[0]);
+  if (alternatelogo) body.alternatelogo = alternatelogo;
 
   const documents = {
     gstCertificate: fileUrl(files?.gstCertificate?.[0]),

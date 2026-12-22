@@ -15,6 +15,7 @@ import {
 
 const userUpload = upload.fields([
   { name: "image", maxCount: 1 },
+  { name: "alternatelogo", maxCount: 1 },
   { name: "gstCertificate", maxCount: 1 },
   { name: "panCard", maxCount: 1 },
   { name: "shopPhoto", maxCount: 1 },

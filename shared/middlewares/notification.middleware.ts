@@ -23,6 +23,7 @@ const ENTITY_ROUTES: readonly EntityRouteMeta[] = [
   { prefix: "/api/blogs", entityType: "Blog", label: "Blog", servicePath: "/api/blogs" },
   { prefix: "/api/reviews", entityType: "Review", label: "Review", servicePath: "/api/reviews" },
   { prefix: "/api/seo", entityType: "SEO", label: "SEO", servicePath: "/api/seo" },
+  { prefix: "/api/cms", entityType: "CmsPage", label: "CMS Page", servicePath: "/api/cms" },
   { prefix: "/api/leads", entityType: "Lead", label: "Lead", servicePath: "/api/leads" },
   { prefix: "/api/locations", entityType: "Location", label: "Location", servicePath: "/api/locations" },
   { prefix: "/api/users", entityType: "User", label: "User", servicePath: "/api/users" },
@@ -36,7 +37,7 @@ const ENTITY_ROUTES: readonly EntityRouteMeta[] = [
   { prefix: "/api/employees", entityType: "Employee", label: "Employee", servicePath: "/api/employees" },
 ];
 
-const APPROVABLE_ENTITIES = new Set(["Product", "ProductCategory", "Blog", "BlogCategory", "SEO"]);
+const APPROVABLE_ENTITIES = new Set(["Product", "ProductCategory", "Blog", "BlogCategory", "SEO", "CmsPage"]);
 const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 const toPlain = (val: unknown): Record<string, unknown> => {
@@ -75,6 +76,7 @@ const extractTargetName = (doc: Record<string, unknown>, reqBody: Record<string,
     doc.productName,
     doc.categoryName,
     doc.blogName,
+    doc.pageName,
     doc.page,
     doc.title,
     doc.fullname,
@@ -83,6 +85,7 @@ const extractTargetName = (doc: Record<string, unknown>, reqBody: Record<string,
     reqBody.productName,
     reqBody.categoryName,
     reqBody.blogName,
+    reqBody.pageName,
     reqBody.title,
     reqBody.fullname,
     reqBody.rolename,

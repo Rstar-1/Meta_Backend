@@ -19,3 +19,4 @@ export * from "./Employee.model";
 export * from "./AccountCompany.model";
 export * from "./AccountTransaction.model";
 export * from "./AccountInvoice.model";
+export * from "./CmsPage.model";

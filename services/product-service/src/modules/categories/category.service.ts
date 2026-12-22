@@ -69,10 +69,11 @@ export const createCategory = async (data: CategoryBody, createdBy?: string) => 
   const name = categoryName(data);
   if (!name) throw AppError.badRequest("Category name is required");
 
-  const [vendorById, existing] = await Promise.all([
-    resolveVendorField(data),
-    ProductCategory.findOne({ categoryName: exactCi(name) }),
-  ]);
+  const vendorById = await resolveVendorField(data);
+  const existing = await ProductCategory.findOne({
+    categoryName: exactCi(name),
+    vendorBy: vendorById ?? null,
+  });
   if (existing) {
     if (!existing.isDeleted) throw AppError.conflict(`Category "${name}" already exists`);
     existing.isDeleted = false;

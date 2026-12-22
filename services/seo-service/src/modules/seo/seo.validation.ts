@@ -3,7 +3,8 @@ import { AppError, str } from "../../../../../shared/utils";
 import type { SeoBody } from "./seo.types";
 
 export const validateSeoType = (value: unknown): SeoType => {
-  const type = str(value).toLowerCase();
+  const raw = str(value).toLowerCase();
+  const type = raw === "blog" || raw === "news" ? "article" : raw;
   if (!(SEO_TYPES as readonly string[]).includes(type)) {
     throw AppError.badRequest(`type must be one of: ${SEO_TYPES.join(", ")}`);
   }

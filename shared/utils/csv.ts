@@ -475,7 +475,10 @@ export const createCsvBulkUploadHandler =
       if (!rows.length) {
         throw AppError.badRequest("Please upload a valid CSV file with a header row and at least one data row");
       }
-      const result = await importer(rows, getAuthUser(req).id);
+      const rawVendor = body.vendorBy ?? body.vendor ?? body.vendorId ?? body.VendorBy ?? body.Vendor;
+      const defaultVendorId = rawVendor ? await resolveCsvVendor(rawVendor) : undefined;
+      const rowsWithVendor = defaultVendorId ? rows.map((r) => ({ ...r, vendorBy: defaultVendorId })) : rows;
+      const result = await importer(rowsWithVendor, getAuthUser(req).id);
       if (result.createdCount === 0 && result.errors.length > 0) {
         throw AppError.badRequest(`Bulk upload failed: ${result.errors[0]?.message || "Invalid CSV data"}`);
       }

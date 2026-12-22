@@ -25,4 +25,5 @@ export const GATEWAY_ENV = Object.freeze({
   SCHEDULER_SERVICE_URL: process.env.SCHEDULER_SERVICE_URL || `http://localhost:${toPort("SCHEDULER_SERVICE_PORT", 8015)}`,
   HR_SERVICE_URL: process.env.HR_SERVICE_URL || `http://localhost:${toPort("HR_SERVICE_PORT", 8016)}`,
   ACCOUNT_SERVICE_URL: process.env.ACCOUNT_SERVICE_URL || `http://localhost:${toPort("ACCOUNT_SERVICE_PORT", 8018)}`,
+  CMS_SERVICE_URL: process.env.CMS_SERVICE_URL || `http://localhost:${toPort("CMS_SERVICE_PORT", 8019)}`,
 });

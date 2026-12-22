@@ -79,13 +79,16 @@ const findProduct = async (identifier: string) => {
   return product;
 };
 
-const resolveCategoryId = async (identifier: unknown) => {
+const resolveCategoryId = async (identifier: unknown, vendorById?: unknown) => {
   const value = str(identifier);
   if (!value) throw AppError.badRequest("Category ID is required");
-  const category = await ProductCategory.findOne({
+  const baseFilter = {
     ...identifierFilter(value, (v) => [{ categoryName: exactCi(v) }]),
     isDeleted: false,
-  });
+  };
+  const category =
+    (vendorById ? await ProductCategory.findOne({ ...baseFilter, vendorBy: vendorById }) : null) ||
+    (await ProductCategory.findOne(baseFilter));
   if (!category) throw AppError.notFound("Category not found or inactive");
   return category._id;
 };
@@ -105,25 +108,26 @@ const toReview = (r: ReviewInput & { createdBy?: unknown }, fallbackCreator: unk
 export const createProduct = async (data: ProductBody, createdBy?: string) => {
   const productName = str(data.productName || data.name);
   if (!productName) throw AppError.badRequest("Product name is required");
-  if (data.price === undefined || data.price === "" || !Number.isFinite(Number(data.price))) {
+  const cleanPrice = typeof data.price === "string" ? data.price.replace(/,/g, "").trim() : data.price;
+  if (cleanPrice === undefined || cleanPrice === "" || !Number.isFinite(Number(cleanPrice))) {
     throw AppError.badRequest("Valid price is required");
   }
 
   const id = str(data.id);
-  const [categoryId, existingId, creatorId, vendorById] = await Promise.all([
-    resolveCategoryId(data.categoryId),
+  const [existingId, creatorId, vendorById] = await Promise.all([
     id ? Product.exists({ id }) : Promise.resolve(null),
     resolveUserObjectId(createdBy),
     resolveVendorField(data),
   ]);
   if (existingId) throw AppError.conflict(`Product with ID ${id} already exists`);
+  const categoryId = await resolveCategoryId(data.categoryId, vendorById);
 
   const product = await Product.create({
     ...(id ? { id } : {}),
     productName,
     description: str(data.description),
     shortDesc: str(data.shortDesc),
-    price: Number(data.price),
+    price: Number(cleanPrice),
     unit: str(data.unit) || "Pcs",
     currency: str(data.currency) || "INR",
     totalStock: Math.max(0, toNumber(data.totalStock)),
@@ -423,6 +427,8 @@ export const bulkUploadProductsCsv = (rows: Record<string, unknown>[], createdBy
     const mapped = mapCsvRow(raw, PRODUCT_CSV_ALIASES);
     delete mapped.id;
     delete mapped.ID;
+    if (typeof mapped.price === "string") mapped.price = mapped.price.replace(/,/g, "").trim();
+    if (typeof mapped.totalStock === "string") mapped.totalStock = mapped.totalStock.replace(/,/g, "").trim();
     if (mapped.vendorBy) mapped.vendorBy = await resolveCsvVendor(mapped.vendorBy);
     return createProduct(mapped as ProductBody, createdBy);
   });

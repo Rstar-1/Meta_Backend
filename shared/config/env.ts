@@ -33,6 +33,7 @@ export interface Env {
   readonly SCHEDULER_SERVICE_PORT: number;
   readonly HR_SERVICE_PORT: number;
   readonly ACCOUNT_SERVICE_PORT: number;
+  readonly CMS_SERVICE_PORT: number;
   readonly ROLE_SERVICE_URL: string;
   readonly AUTH_SERVICE_URL: string;
   readonly USER_SERVICE_URL: string;
@@ -48,6 +49,7 @@ export interface Env {
   readonly SCHEDULER_SERVICE_URL: string;
   readonly HR_SERVICE_URL: string;
   readonly ACCOUNT_SERVICE_URL: string;
+  readonly CMS_SERVICE_URL: string;
   readonly HOSTINGER_API_BASE_URL: string;
   readonly GITHUB_API_BASE_URL: string;
   readonly NODE_ENV: string;
@@ -89,6 +91,7 @@ export const ENV: Env = Object.freeze({
   SCHEDULER_SERVICE_PORT: toNumber("SCHEDULER_SERVICE_PORT", 8015),
   HR_SERVICE_PORT: toNumber("HR_SERVICE_PORT", 8016),
   ACCOUNT_SERVICE_PORT: toNumber("ACCOUNT_SERVICE_PORT", 8018),
+  CMS_SERVICE_PORT: toNumber("CMS_SERVICE_PORT", 8019),
   ROLE_SERVICE_URL: optional("ROLE_SERVICE_URL") ?? `http://localhost:${toNumber("ROLE_SERVICE_PORT", 8001)}`,
   AUTH_SERVICE_URL: optional("AUTH_SERVICE_URL") ?? `http://localhost:${toNumber("AUTH_SERVICE_PORT", 8002)}`,
   USER_SERVICE_URL: optional("USER_SERVICE_URL") ?? `http://localhost:${toNumber("USER_SERVICE_PORT", 8003)}`,
@@ -104,6 +107,7 @@ export const ENV: Env = Object.freeze({
   SCHEDULER_SERVICE_URL: optional("SCHEDULER_SERVICE_URL") ?? `http://localhost:${toNumber("SCHEDULER_SERVICE_PORT", 8015)}`,
   HR_SERVICE_URL: optional("HR_SERVICE_URL") ?? `http://localhost:${toNumber("HR_SERVICE_PORT", 8016)}`,
   ACCOUNT_SERVICE_URL: optional("ACCOUNT_SERVICE_URL") ?? `http://localhost:${toNumber("ACCOUNT_SERVICE_PORT", 8018)}`,
+  CMS_SERVICE_URL: optional("CMS_SERVICE_URL") ?? `http://localhost:${toNumber("CMS_SERVICE_PORT", 8019)}`,
   HOSTINGER_API_BASE_URL: optional("HOSTINGER_API_BASE_URL") ?? "https://developers.hostinger.com",
   GITHUB_API_BASE_URL: optional("GITHUB_API_BASE_URL") ?? "https://api.github.com",
   NODE_ENV: envType,

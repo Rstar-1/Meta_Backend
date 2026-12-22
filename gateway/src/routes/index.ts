@@ -4,6 +4,7 @@ import {
   authProxy,
   blogProxy,
   builderProxy,
+  cmsProxy,
   hrProxy,
   leadsProxy,
   locationProxy,
@@ -40,6 +41,7 @@ router.use("/api/categories", productProxy);
 router.use("/api/product-categories", productProxy);
 router.use("/api/reviews", productProxy);
 router.use("/api/seo", seoProxy);
+router.use("/api/cms", cmsProxy);
 router.use("/api/locations", locationProxy);
 router.use("/api/notifications", notificationProxy);
 router.use("/api/schedules", schedulerProxy);

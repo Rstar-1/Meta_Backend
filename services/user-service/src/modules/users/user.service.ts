@@ -43,6 +43,34 @@ const findUser = async (identifier: string): Promise<UserDocument> => {
   return user;
 };
 
+const parseUserConfig = (raw: unknown): Array<{ name: string; value: boolean }> => {
+  let source = raw;
+  if (typeof source === "string" && source.trim()) {
+    try {
+      source = JSON.parse(source);
+    } catch {
+      return [];
+    }
+  }
+  if (Array.isArray(source)) {
+    return source
+      .map((item) => {
+        if (!item || typeof item !== "object") return null;
+        const obj = item as Record<string, unknown>;
+        const name = str(obj.name ?? obj.key ?? obj.label);
+        if (!name) return null;
+        return { name, value: toBool(obj.value ?? obj.enabled ?? obj.status) };
+      })
+      .filter((item): item is { name: string; value: boolean } => Boolean(item));
+  }
+  if (source && typeof source === "object") {
+    return Object.entries(source as Record<string, unknown>)
+      .map(([k, v]) => (str(k) ? { name: str(k), value: toBool(v) } : null))
+      .filter((item): item is { name: string; value: boolean } => Boolean(item));
+  }
+  return [];
+};
+
 const changeRoleCount = (roleId: unknown, by: 1 | -1) =>
   roleId ? Role.updateOne({ _id: roleId }, { $inc: { count: by } }).catch(() => {}) : Promise.resolve();
 
@@ -112,6 +140,8 @@ export const createUser = async (data: CreateUserBody) => {
     isActive: data.isActive !== undefined ? toBool(data.isActive) : true,
     isOtpVerified: data.isOtpVerified !== undefined ? toBool(data.isOtpVerified) : true,
     image: data.image ?? "",
+    alternatelogo: data.alternatelogo ?? "",
+    config: parseUserConfig(data.config),
     address: parseAddress(data.address),
     social: parseSocial(data.social),
     documents: data.documents ?? null,
@@ -309,6 +339,8 @@ export const updateUser = async (identifier: string, data: UpdateUserBody) => {
   if (str(data.email)) user.email = str(data.email).toLowerCase();
   if (str(data.mobile)) user.mobile = str(data.mobile);
   if (data.image !== undefined) user.image = data.image;
+  if (data.alternatelogo !== undefined) user.alternatelogo = data.alternatelogo;
+  if (data.config !== undefined) user.set("config", parseUserConfig(data.config));
   if (data.password) user.password = data.password;
   if (data.address !== undefined) user.set("address", parseAddress(data.address));
   if (data.social !== undefined) user.set("social", parseSocial(data.social));

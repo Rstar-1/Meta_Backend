@@ -521,6 +521,10 @@ export const bulkUploadLeadsCsv = (rows: Record<string, unknown>[], createdBy?: 
     const mapped = mapCsvRow(raw, LEAD_CSV_ALIASES);
     delete mapped.id;
     delete mapped.ID;
+    if (typeof mapped.quantity === "string") mapped.quantity = mapped.quantity.replace(/,/g, "").trim();
+    if (typeof mapped.mobile === "string" && /^\d+(?:\.\d+)?e\+\d+$/i.test(mapped.mobile.trim())) {
+      mapped.mobile = String(Math.round(Number(mapped.mobile.trim())));
+    }
     if (mapped.vendorBy) mapped.vendorBy = await resolveCsvVendor(mapped.vendorBy);
     return createLead(mapped as LeadBody, createdBy);
   });

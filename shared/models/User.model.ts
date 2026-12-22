@@ -2,6 +2,14 @@ import bcrypt from "bcryptjs";
 import { Schema, model, type InferSchemaType } from "mongoose";
 import { applySequentialId } from "../utils/helpers";
 
+const userConfigItemSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    value: { type: Boolean, default: false },
+  },
+  { _id: false }
+);
+
 const userSchema = new Schema(
   {
     id: { type: String, required: true, unique: true, trim: true },
@@ -11,6 +19,8 @@ const userSchema = new Schema(
     password: { type: String, required: true, select: false },
     isOtpVerified: { type: Boolean, default: false },
     image: { type: String, default: "" },
+    alternatelogo: { type: String, default: "" },
+    config: { type: [userConfigItemSchema], default: [] },
     address: { type: [String], default: ["", ""] },
     social: { type: [Schema.Types.Mixed], default: [] },
     documents: { type: Schema.Types.Mixed, default: null },
