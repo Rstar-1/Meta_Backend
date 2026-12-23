@@ -63,7 +63,7 @@ export const registerUser = async (data: RegisterBody, requester?: AuthUser) => 
   if (!fullname) throw AppError.badRequest("Full name is required");
 
   const queryOr = contactOr({ email, mobile });
-  const rawClientKey = str(data.clientKey || raw.client_key);
+  const rawClientKey = str(data.clientKey || raw.client_key || raw.clientkey || raw.vendorMobile);
 
   if (queryOr.length > 0) {
     const existing = await User.findOne({ $or: queryOr, isDeleted: false });

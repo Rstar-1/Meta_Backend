@@ -1,6 +1,7 @@
 import type { ListQuery } from "../../../../../shared/utils";
 
 export interface UserListQuery extends ListQuery {
+  website?: string | boolean;
   roleId?: string;
   role?: string;
   rolename?: string;
@@ -8,6 +9,7 @@ export interface UserListQuery extends ListQuery {
   createdBy?: string;
   vendorMobile?: string;
   clientKey?: string;
+  email?: string;
 }
 
 export interface CreateUserBody {

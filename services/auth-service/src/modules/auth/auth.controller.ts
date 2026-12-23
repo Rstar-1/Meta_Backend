@@ -24,7 +24,18 @@ import {
 
 export const register: ApiHandler<EmptyParams, RegisterBody> = async (req, res, next) => {
   try {
-    const body: RegisterBody = { ...(req.body ?? {}) };
+    const rawQuery = (req.query ?? {}) as Record<string, unknown>;
+    const queryClientKey =
+      typeof rawQuery.clientKey === "string"
+        ? rawQuery.clientKey
+        : typeof rawQuery.clientkey === "string"
+          ? rawQuery.clientkey
+          : typeof rawQuery.client_key === "string"
+            ? rawQuery.client_key
+            : typeof rawQuery.vendorMobile === "string"
+              ? rawQuery.vendorMobile
+              : undefined;
+    const body: RegisterBody = { ...(req.body ?? {}), ...(queryClientKey && !req.body?.clientKey ? { clientKey: queryClientKey } : {}) };
     const files = req.files as RegisterFiles | undefined;
 
     const image = fileUrl(files?.image?.[0]);

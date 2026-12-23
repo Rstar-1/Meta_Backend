@@ -125,7 +125,8 @@ export const createUser = async (data: CreateUserBody) => {
     .toLowerCase()
     .trim();
   const isUserRole = assignedRoleName === "user" || assignedRoleName === "customer";
-  const rawClientKey = str(data.clientKey || data.client_key);
+  const raw = data as Record<string, unknown>;
+  const rawClientKey = str(data.clientKey || data.client_key || raw.clientkey || raw.vendorMobile);
   const clientKeyToStore = isUserRole && rawClientKey ? rawClientKey : null;
 
   const user = await User.create({
@@ -157,6 +158,33 @@ export const createUser = async (data: CreateUserBody) => {
   return userWithRole(user, roleDoc);
 };
 
+const buildMobileVariants = (rawMobile: string): string[] => {
+  const clean = rawMobile.trim();
+  if (!clean) return [];
+  const digits = clean.replace(/\D/g, "");
+  const last10 = digits.length >= 10 ? digits.slice(-10) : digits;
+  return Array.from(
+    new Set([clean, digits, last10, last10 ? `+91${last10}` : "", last10 ? `91${last10}` : ""].filter(Boolean))
+  );
+};
+
+const sanitizePublicUser = <T extends Record<string, unknown>>(rawUser: T): T => {
+  const out = { ...rawUser } as Record<string, unknown>;
+  delete out.password;
+  delete out.documents;
+  delete out.loginAttempts;
+  if (Array.isArray(out.social)) {
+    out.social = out.social.map((entry) => {
+      if (!entry || typeof entry !== "object") return entry;
+      const cleanEntry = { ...(entry as Record<string, unknown>) };
+      delete cleanEntry.accessToken;
+      delete cleanEntry.refreshToken;
+      return cleanEntry;
+    });
+  }
+  return out as T;
+};
+
 export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =>
   cache.wrap(
     "users",
@@ -166,8 +194,9 @@ export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =
       authRole: authUser?.role || "",
     } as Record<string, unknown>,
     async () => {
+      const isWebsitePublic = toBool(query.website) && !authUser;
       const filter: Filter = {
-        ...baseListFilter(query),
+        ...baseListFilter(isWebsitePublic ? { isDeleted: false, isActive: true } : query),
         ...searchFilter(query.search, ["id", "fullname", "email", "mobile", "clientKey"]),
       };
 
@@ -217,6 +246,7 @@ export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =
       const isAdmin = jwtIsAdmin || isPrivilegedRole(requesterRole, permissions);
 
       const isVendor =
+        !isWebsitePublic &&
         !isAdmin &&
         (requesterRole === "vendor" ||
           requesterRole.includes("vendor") ||
@@ -236,21 +266,13 @@ export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =
             : null;
         const vendorCustomId = requestingUserDoc?.id || authUser?.userId || "";
 
-        const cleanMobile = vendorMobile.replace(/\D/g, "");
-        const last10 = cleanMobile.length >= 10 ? cleanMobile.slice(-10) : cleanMobile;
         const mobileVariants = Array.from(
-          new Set(
-            [
-              vendorMobile,
-              cleanMobile,
-              last10,
-              `+91${last10}`,
-              `91${last10}`,
-              query.vendorMobile,
-              query.clientKey,
-            ].filter(Boolean)
-          )
-        ) as string[];
+          new Set([
+            ...buildMobileVariants(vendorMobile),
+            ...(query.vendorMobile ? [String(query.vendorMobile).trim()] : []),
+            ...(query.clientKey ? [String(query.clientKey).trim()] : []),
+          ].filter(Boolean))
+        );
 
         const vendorOrConditions: Filter[] = [];
 
@@ -265,6 +287,14 @@ export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =
 
         appendAndFilter(filter, vendorScopeFilter);
       } else {
+        const rawMobile = str(query.mobile || query.vendorMobile);
+        if (rawMobile) {
+          filter.mobile = { $in: buildMobileVariants(rawMobile) };
+        }
+        const rawEmail = str(query.email).toLowerCase();
+        if (rawEmail) {
+          filter.email = rawEmail;
+        }
         const roleTerm = str(query.roleId || query.role || query.rolename);
         if (roleTerm && roleTerm !== "all") {
           const roleDoc = isObjectId(roleTerm)
@@ -276,22 +306,25 @@ export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =
         }
       }
 
+      const selectFields = isWebsitePublic ? "-documents -loginAttempts" : "";
       const cursor = readCursor(query.lastId);
       const paging = readPagination(query, 20, true);
       if (cursor.enabled) {
         const cursorClause = await resolveCursorFilter(User, cursor, -1);
         appendAndFilter(filter, cursorClause);
-        const rawUsers = await User.find(filter)
-          .populate("roleId", ROLE_POPULATE)
-          .sort(LIST_TIEBREAKER_SORT)
-          .limit(paging.limit + 1)
-          .lean();
-        return cursorResult("users", rawUsers, paging.limit);
+        const q = User.find(filter).populate("roleId", ROLE_POPULATE);
+        if (selectFields) q.select(selectFields);
+        const rawUsers = await q.sort(LIST_TIEBREAKER_SORT).limit(paging.limit + 1).lean();
+        const finalUsers = isWebsitePublic
+          ? (rawUsers as Array<Record<string, unknown>>).map(sanitizePublicUser)
+          : rawUsers;
+        return cursorResult("users", finalUsers, paging.limit);
       }
 
       const listQuery = User.find(filter)
         .populate("roleId", ROLE_POPULATE)
         .sort(LIST_TIEBREAKER_SORT);
+      if (selectFields) listQuery.select(selectFields);
 
       const countPipeline = [
         ...(vendorScopeFilter ? [{ $match: vendorScopeFilter }] : []),
@@ -303,11 +336,17 @@ export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =
         },
       ];
 
-      const [users, countedTotal, groupedCounts] = await Promise.all([
+      const [rawUsers, countedTotal, groupedCounts] = await Promise.all([
         (paging.isPaginated ? listQuery.skip(paging.skip).limit(paging.limit) : listQuery).lean(),
         paging.isPaginated ? User.countDocuments(filter) : Promise.resolve(-1),
-        User.aggregate<{ _id: { isDeleted?: boolean; isActive?: boolean }; count: number }>(countPipeline),
+        isWebsitePublic
+          ? Promise.resolve([])
+          : User.aggregate<{ _id: { isDeleted?: boolean; isActive?: boolean }; count: number }>(countPipeline),
       ]);
+
+      const users = isWebsitePublic
+        ? (rawUsers as Array<Record<string, unknown>>).map(sanitizePublicUser)
+        : rawUsers;
 
       let active = 0;
       let inactive = 0;
@@ -326,8 +365,18 @@ export const getUsers = async (query: UserListQuery = {}, authUser?: AuthUser) =
     60
   );
 
-export const getUserById = async (identifier: string) => {
-  const user = await User.findOne(userLookup(identifier)).populate("roleId", ROLE_POPULATE);
+export const getUserById = async (identifier: string, isWebsitePublic = false) => {
+  const filter = isWebsitePublic
+    ? { ...userLookup(identifier), isDeleted: false, isActive: true }
+    : userLookup(identifier);
+  const query = User.findOne(filter).populate("roleId", ROLE_POPULATE);
+  if (isWebsitePublic) {
+    query.select("-documents -loginAttempts");
+    const doc = await query.lean();
+    if (!doc) throw AppError.notFound(messages.USER_NOT_FOUND);
+    return sanitizePublicUser(doc as unknown as Record<string, unknown>);
+  }
+  const user = await query;
   if (!user) throw AppError.notFound(messages.USER_NOT_FOUND);
   return user;
 };

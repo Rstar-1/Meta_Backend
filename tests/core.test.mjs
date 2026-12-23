@@ -1379,3 +1379,83 @@ test("createStreamingCsvHandler handles backpressure, client disconnect, and mid
   assert.equal(errRes.destroyed, true);
   assert.match(errRes.destroyedWith.message, /DB cursor failed mid-stream/);
 });
+
+test("user-service website=true query filters by mobile, enforces active/non-deleted, and sanitizes private fields", async (t) => {
+  const { User } = shared.models;
+  const userApp = require("../dist/services/user-service/src/app.js").default;
+
+  cache.clear();
+  t.after(() => cache.clear());
+
+  let capturedFilter = null;
+  let capturedSelect = "";
+  const query = {
+    populate() { return this; },
+    select(s) {
+      capturedSelect = s;
+      return this;
+    },
+    sort() { return this; },
+    skip() { return this; },
+    limit() { return this; },
+    lean: async () => [
+      {
+        _id: "6b2364523de1491a4646f43a",
+        id: "USER-006",
+        fullname: "Virendra Desai",
+        mobile: "9820171740",
+        documents: { panCard: "secret.pdf" },
+        loginAttempts: 2,
+        social: [{ provider: "facebook", handle: "virendra", accessToken: "secret_tok", refreshToken: "ref_tok" }],
+        isActive: true,
+        isDeleted: false,
+      },
+    ],
+  };
+
+  t.mock.method(User, "find", (f) => {
+    capturedFilter = f;
+    return query;
+  });
+  t.mock.method(User, "countDocuments", async () => 1);
+  t.mock.method(User, "aggregate", async () => []);
+
+  const server = http.createServer(userApp);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const port = server.address().port;
+
+  const requestJson = (path) =>
+    new Promise((resolve, reject) => {
+      http
+        .get(`http://127.0.0.1:${port}${path}`, (res) => {
+          let raw = "";
+          res.on("data", (chunk) => {
+            raw += chunk;
+          });
+          res.on("end", () => {
+            resolve({ status: res.statusCode, body: JSON.parse(raw) });
+          });
+        })
+        .on("error", reject);
+    });
+
+  const privateRes = await requestJson("/api/users?limit=10");
+  assert.equal(privateRes.status, 401);
+
+  const webRes = await requestJson("/api/users?website=true&limit=100&isDeleted=false&mobile=9820171740");
+  assert.equal(webRes.status, 200);
+  const body = webRes.body;
+  assert.equal(body.data.users.length, 1);
+  assert.equal(body.data.users[0].fullname, "Virendra Desai");
+  assert.equal(body.data.users[0].documents, undefined);
+  assert.equal(body.data.users[0].loginAttempts, undefined);
+  assert.equal(body.data.users[0].social[0].accessToken, undefined);
+  assert.equal(body.data.users[0].social[0].refreshToken, undefined);
+  assert.equal(body.data.users[0].social[0].handle, "virendra");
+  assert.equal(capturedFilter.isDeleted, false);
+  assert.equal(capturedFilter.isActive, true);
+  assert.ok(Array.isArray(capturedFilter.mobile.$in));
+  assert.ok(capturedFilter.mobile.$in.includes("9820171740"));
+  assert.equal(capturedSelect, "-documents -loginAttempts");
+});

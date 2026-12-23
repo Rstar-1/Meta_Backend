@@ -67,9 +67,10 @@ export const updateProfile: ApiHandler<EmptyParams, UpdateUserBody> = async (req
   }
 };
 
-export const getUserById: ApiHandler<IdParams> = async (req, res, next) => {
+export const getUserById: ApiHandler<IdParams, never, { website?: string }> = async (req, res, next) => {
   try {
-    const data = await service.getUserById(req.params.id);
+    const isWebsitePublic = Boolean(req.query.website && !req.user);
+    const data = await service.getUserById(req.params.id, isWebsitePublic);
     successResponse(res, data, "User fetched");
   } catch (error) {
     next(error);
