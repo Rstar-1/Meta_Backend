@@ -1,149 +1,243 @@
+x-service-base: &service-base
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+  restart: unless-stopped
+  env_file:
+    - ${ENV_FILE:-../env/prod.env}
+  volumes:
+    - ../logs:/app/logs
+
 services:
   mongo:
     image: mongo:7
+    profiles: ["local-db"]
     container_name: meta-backend-mongo
     restart: unless-stopped
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongo_data:/data/db
 
   role-service:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
+    <<: *service-base
     container_name: meta-backend-role
-    restart: unless-stopped
-    depends_on:
-      - mongo
-    env_file:
-      - ../env/dev.env
     environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
       ROLE_SERVICE_PORT: 8001
-      DATABASE: mongodb://mongo:27017/ecom
+      GATEWAY_URL: http://gateway:5000
     command: ["node", "dist/services/role-service/server.js"]
-    ports:
-      - "8001:8001"
-    volumes:
-      - ../logs:/app/logs
+    expose: ["8001"]
 
   auth-service:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
+    <<: *service-base
     container_name: meta-backend-auth
-    restart: unless-stopped
-    depends_on:
-      - mongo
-    env_file:
-      - ../env/dev.env
     environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
       AUTH_SERVICE_PORT: 8002
-      DATABASE: mongodb://mongo:27017/ecom
+      GATEWAY_URL: http://gateway:5000
     command: ["node", "dist/services/auth-service/server.js"]
-    ports:
-      - "8002:8002"
-    volumes:
-      - ../logs:/app/logs
+    expose: ["8002"]
 
   user-service:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
+    <<: *service-base
     container_name: meta-backend-user
-    restart: unless-stopped
-    depends_on:
-      - mongo
-    env_file:
-      - ../env/dev.env
     environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
       USER_SERVICE_PORT: 8003
-      DATABASE: mongodb://mongo:27017/ecom
+      GATEWAY_URL: http://gateway:5000
     command: ["node", "dist/services/user-service/server.js"]
-    ports:
-      - "8003:8003"
-    volumes:
-      - ../logs:/app/logs
+    expose: ["8003"]
 
   leads-service:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
+    <<: *service-base
     container_name: meta-backend-leads
-    restart: unless-stopped
-    depends_on:
-      - mongo
-    env_file:
-      - ../env/dev.env
     environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
       LEADS_SERVICE_PORT: 8004
-      DATABASE: mongodb://mongo:27017/ecom
+      GATEWAY_URL: http://gateway:5000
     command: ["node", "dist/services/leads-service/server.js"]
-    ports:
-      - "8004:8004"
-    volumes:
-      - ../logs:/app/logs
+    expose: ["8004"]
 
-  logs-service:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    container_name: meta-backend-logs
-    restart: unless-stopped
-    env_file:
-      - ../env/dev.env
+  project-service:
+    <<: *service-base
+    container_name: meta-backend-project
     environment:
-      LOGS_SERVICE_PORT: 8005
-    command: ["node", "dist/services/logs-service/server.js"]
-    ports:
-      - "8005:8005"
-    volumes:
-      - ../logs:/app/logs
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      PROJECT_SERVICE_PORT: 8007
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/project-service/server.js"]
+    expose: ["8007"]
+
+  social-service:
+    <<: *service-base
+    container_name: meta-backend-social
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      SOCIAL_SERVICE_PORT: 8009
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/social-service/server.js"]
+    expose: ["8009"]
+
+  blog-service:
+    <<: *service-base
+    container_name: meta-backend-blog
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      BLOG_SERVICE_PORT: 8010
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/blog-service/server.js"]
+    expose: ["8010"]
+
+  product-service:
+    <<: *service-base
+    container_name: meta-backend-product
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      PRODUCT_SERVICE_PORT: 8011
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/product-service/server.js"]
+    expose: ["8011"]
+
+  seo-service:
+    <<: *service-base
+    container_name: meta-backend-seo
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      SEO_SERVICE_PORT: 8012
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/seo-service/server.js"]
+    expose: ["8012"]
+
+  location-service:
+    <<: *service-base
+    container_name: meta-backend-location
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      LOCATION_SERVICE_PORT: 8013
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/location-service/server.js"]
+    expose: ["8013"]
+
+  notification-service:
+    <<: *service-base
+    container_name: meta-backend-notification
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      NOTIFICATION_SERVICE_PORT: 8014
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/notification-service/server.js"]
+    expose: ["8014"]
+
+  scheduler-service:
+    <<: *service-base
+    container_name: meta-backend-scheduler
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      SCHEDULER_SERVICE_PORT: 8015
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/scheduler-service/server.js"]
+    expose: ["8015"]
+
+  hr-service:
+    <<: *service-base
+    container_name: meta-backend-hr
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      HR_SERVICE_PORT: 8016
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/hr-service/server.js"]
+    expose: ["8016"]
 
   builder-service:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
+    <<: *service-base
     container_name: meta-backend-builder
-    restart: unless-stopped
-    env_file:
-      - ../env/dev.env
     environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
       BUILDER_SERVICE_PORT: 8017
+      GATEWAY_URL: http://gateway:5000
     command: ["node", "dist/services/builder-service/server.js"]
-    ports:
-      - "8017:8017"
-    volumes:
-      - ../logs:/app/logs
+    expose: ["8017"]
+
+  account-service:
+    <<: *service-base
+    container_name: meta-backend-account
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      ACCOUNT_SERVICE_PORT: 8018
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/account-service/server.js"]
+    expose: ["8018"]
+
+  cms-service:
+    <<: *service-base
+    container_name: meta-backend-cms
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      CMS_SERVICE_PORT: 8019
+      GATEWAY_URL: http://gateway:5000
+    command: ["node", "dist/services/cms-service/server.js"]
+    expose: ["8019"]
 
   gateway:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
+    <<: *service-base
     container_name: meta-backend-gateway
-    restart: unless-stopped
     depends_on:
       - role-service
       - auth-service
       - user-service
       - leads-service
-      - logs-service
+      - project-service
+      - social-service
+      - blog-service
+      - product-service
+      - seo-service
+      - location-service
+      - notification-service
+      - scheduler-service
+      - hr-service
       - builder-service
-    env_file:
-      - ../env/dev.env
+      - account-service
+      - cms-service
     environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
       GATEWAY_PORT: 5000
       ROLE_SERVICE_URL: http://role-service:8001
       AUTH_SERVICE_URL: http://auth-service:8002
       USER_SERVICE_URL: http://user-service:8003
       LEADS_SERVICE_URL: http://leads-service:8004
-      LOGS_SERVICE_URL: http://logs-service:8005
+      PROJECT_SERVICE_URL: http://project-service:8007
+      SOCIAL_SERVICE_URL: http://social-service:8009
+      BLOG_SERVICE_URL: http://blog-service:8010
+      PRODUCT_SERVICE_URL: http://product-service:8011
+      SEO_SERVICE_URL: http://seo-service:8012
+      LOCATION_SERVICE_URL: http://location-service:8013
+      NOTIFICATION_SERVICE_URL: http://notification-service:8014
+      SCHEDULER_SERVICE_URL: http://scheduler-service:8015
+      HR_SERVICE_URL: http://hr-service:8016
       BUILDER_SERVICE_URL: http://builder-service:8017
+      ACCOUNT_SERVICE_URL: http://account-service:8018
+      CMS_SERVICE_URL: http://cms-service:8019
     command: ["node", "dist/gateway/server.js"]
     ports:
-      - "5000:5000"
-    volumes:
-      - ../logs:/app/logs
+      - "127.0.0.1:5000:5000"
 
   nginx:
     image: nginx:alpine

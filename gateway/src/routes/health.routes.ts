@@ -36,6 +36,8 @@ router.get("/", (_req, res) => {
       notification: SERVICES.notification.url,
       scheduler: SERVICES.scheduler.url,
       hr: SERVICES.hr.url,
+      account: SERVICES.account.url,
+      cms: SERVICES.cms.url,
     },
   });
 });
@@ -56,6 +58,8 @@ router.get("/health", async (_req, res) => {
     probeService(SERVICES.notification.name, SERVICES.notification.url),
     probeService(SERVICES.scheduler.name, SERVICES.scheduler.url),
     probeService(SERVICES.hr.name, SERVICES.hr.url),
+    probeService(SERVICES.account.name, SERVICES.account.url),
+    probeService(SERVICES.cms.name, SERVICES.cms.url),
   ]);
 
   const allUp = downstream.every((s) => s.status === "up");

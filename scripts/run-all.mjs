@@ -27,6 +27,7 @@ const services = [
 
 const children = new Map();
 let shuttingDown = false;
+let shutdownCode = 0;
 
 const pipeLogs = (stream, label, writeFn) => {
   if (!stream) return;
@@ -47,12 +48,17 @@ const pipeLogs = (stream, label, writeFn) => {
 const shutdown = (exitCode = 0) => {
   if (shuttingDown) return;
   shuttingDown = true;
+  shutdownCode = exitCode;
+  if (children.size === 0) {
+    process.exit(shutdownCode);
+    return;
+  }
   for (const child of children.values()) {
     if (!child.killed) {
       child.kill("SIGTERM");
     }
   }
-  setTimeout(() => process.exit(exitCode), 500).unref();
+  setTimeout(() => process.exit(shutdownCode), 3500).unref();
 };
 
 for (const svc of services) {
@@ -67,9 +73,12 @@ for (const svc of services) {
   pipeLogs(child.stderr, svc.name, (msg) => process.stderr.write(msg));
 
   child.on("exit", (code, signal) => {
+    children.delete(svc.name);
     if (!shuttingDown) {
       console.error(`[${svc.name}] exited unexpectedly (code=${code}, signal=${signal})`);
       shutdown(code ?? 1);
+    } else if (children.size === 0) {
+      process.exit(shutdownCode);
     }
   });
 }

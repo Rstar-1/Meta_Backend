@@ -1,6 +1,7 @@
 import type { Server as HttpServer } from "http";
 import type { Request } from "express";
 import { Server as SocketIOServer } from "socket.io";
+import { corsOptions } from "../../../shared/config/cors";
 import { ENV } from "../../../shared/config/env";
 import { getRealtimeSecret, logger, verifyToken, type RealtimeEmitPayload } from "../../../shared/utils";
 
@@ -18,7 +19,7 @@ export const initGatewaySocket = (httpServer: HttpServer): SocketIOServer => {
 
   io = new SocketIOServer(httpServer, {
     path: "/socket.io",
-    cors: { origin: true, credentials: true },
+    cors: { origin: corsOptions.origin, credentials: true },
   });
 
   io.use((socket, next) => {

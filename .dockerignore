@@ -1,0 +1,28 @@
+# Dependencies & build output (rebuilt inside Docker builder stage)
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Git & CI metadata
+.git/
+.github/
+.gitignore
+
+# Secrets & local runtime files (injected via env_file / Docker env at runtime)
+.env
+.env.*
+env/*.env
+logs/
+*.log
+tmp/
+uploads/
+deployment-info.txt
+
+# Tests, docs & editor files
+tests/
+docs/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
