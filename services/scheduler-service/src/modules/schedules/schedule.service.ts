@@ -6,6 +6,7 @@ import {
   AppError,
   baseListFilter,
   bulkFilter,
+  cache,
   CREATOR_POPULATE,
   emitRealtimeEvent,
   exactCi,
@@ -23,6 +24,8 @@ import {
   toBool,
   type Filter,
 } from "../../../../../shared/utils";
+
+const CACHE_NS = "schedules";
 
 const POPULATE = [
   { path: "createdBy", select: CREATOR_POPULATE },
@@ -52,6 +55,7 @@ const CATEGORY_TARGETS: Record<string, { url: string; path: string; entityType: 
 };
 
 const emitScheduleUpdate = (doc: InstanceType<typeof Schedule>, action: string, targetEntityType?: string): void => {
+  cache.invalidate(CACHE_NS);
   const targetUserIds = [doc.createdBy, doc.vendorBy].filter(Boolean).map(String);
   const targetRoles = ["admin", String(doc.role || "vendor").toLowerCase().trim()];
   const payload = { id: doc.id, _id: String(doc._id), publishStatus: doc.publishStatus, category: doc.category, publishedEntityId: doc.publishedEntityId };
@@ -176,38 +180,65 @@ export const publishScheduleById = async (identifier: string) => {
 };
 
 export const getSchedules = async (query: Record<string, unknown> = {}) => {
+  if (toBool(query.countsOnly)) {
+    return cache.wrap(CACHE_NS, { countsOnly: true }, async () => {
+      const grouped = await Schedule.aggregate<{ _id: { role?: string; isDeleted?: boolean }; count: number }>([
+        {
+          $group: {
+            _id: { role: { $toLower: { $ifNull: ["$role", "vendor"] } }, isDeleted: { $toBool: "$isDeleted" } },
+            count: { $sum: 1 },
+          },
+        },
+      ]);
+      const counts: Record<string, { active: number; trash: number }> = {};
+      for (const row of grouped) {
+        const key = String(row._id?.role || "vendor").toLowerCase();
+        if (!counts[key]) counts[key] = { active: 0, trash: 0 };
+        if (row._id?.isDeleted) counts[key].trash += row.count;
+        else counts[key].active += row.count;
+      }
+      return { counts };
+    });
+  }
+
   void processDueSchedules().catch(() => {});
 
-  const filter: Filter = {
-    ...baseListFilter(query),
-    ...searchFilter(str(query.search), ["id", "title", "role", "category", "description", "publishStatus"]),
-  };
-  if (query.role && str(query.role).toLowerCase() !== "all") {
-    filter.role = exactCi(str(query.role));
-  }
-  if (query.category && str(query.category).toLowerCase() !== "all") {
-    filter.category = exactCi(str(query.category));
-  }
-  if (query.publishStatus && str(query.publishStatus).toLowerCase() !== "all") {
-    filter.publishStatus = str(query.publishStatus);
-  }
+  return cache.wrap(CACHE_NS, { ...query }, async () => {
+    const filter: Filter = {
+      ...baseListFilter(query),
+      ...searchFilter(str(query.search), ["id", "title", "role", "category", "description", "publishStatus"]),
+    };
+    if (query.role && str(query.role).toLowerCase() !== "all") {
+      filter.role = exactCi(str(query.role));
+    }
+    if (query.category && str(query.category).toLowerCase() !== "all") {
+      filter.category = exactCi(str(query.category));
+    }
+    if (query.publishStatus && str(query.publishStatus).toLowerCase() !== "all") {
+      filter.publishStatus = str(query.publishStatus);
+    }
 
-  const isLite = toBool(query.lite);
-  const paging = readPagination(query, 20, false);
-  const base = isLite
-    ? Schedule.find(filter)
-        .select("id title role category priority scheduledAt publishStatus publishedAt isActive isDeleted createdBy vendorBy payload.vendorBy payload.VendorBy")
-        .sort({ scheduledAt: -1, createdAt: -1 })
-    : Schedule.find(filter)
-        .populate(POPULATE)
-        .sort({ scheduledAt: -1, createdAt: -1 });
+    const isLite = toBool(query.lite);
+    const paging = readPagination(query, 20, false);
+    const base = isLite
+      ? Schedule.find(filter)
+          .select("id title role category priority scheduledAt publishStatus publishedAt isActive isDeleted createdBy vendorBy payload.vendorBy payload.VendorBy")
+          .sort({ scheduledAt: -1, createdAt: -1 })
+      : Schedule.find(filter)
+          .populate(POPULATE)
+          .sort({ scheduledAt: -1, createdAt: -1 });
 
-  const [schedules, total] = await Promise.all([
-    (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
-    paging.isPaginated ? Schedule.countDocuments(filter) : Promise.resolve(0),
-  ]);
+    const [rawSchedules, total] = await Promise.all([
+      (paging.isPaginated ? base.skip(paging.skip).limit(paging.limit) : base).lean(),
+      paging.isPaginated ? Schedule.countDocuments(filter) : Promise.resolve(0),
+    ]);
 
-  return paging.isPaginated ? pagedResult("schedules", schedules, total, paging) : schedules;
+    const schedules = isLite
+      ? rawSchedules.map((s) => ({ ...s, __lite: true }))
+      : rawSchedules;
+
+    return paging.isPaginated ? pagedResult("schedules", schedules, total, paging) : schedules;
+  });
 };
 
 export const getScheduleById = async (identifier: string) => {
@@ -246,7 +277,9 @@ export const createSchedule = async (data: Record<string, unknown>, authUser?: A
   }
 
   const fresh = await Schedule.findById(created._id).populate(POPULATE);
-  return fresh || created;
+  const result = fresh || created;
+  emitScheduleUpdate(result, "created");
+  return result;
 };
 
 export const updateSchedule = async (identifier: string, data: Record<string, unknown>) => {
@@ -283,7 +316,9 @@ export const updateSchedule = async (identifier: string, data: Record<string, un
   }
 
   const fresh = await Schedule.findById(doc._id).populate(POPULATE);
-  return fresh || doc;
+  const result = fresh || doc;
+  emitScheduleUpdate(result, "updated");
+  return result;
 };
 
 export const deleteSchedule = async (identifier: string, permanent = false) => {
@@ -291,10 +326,12 @@ export const deleteSchedule = async (identifier: string, permanent = false) => {
   if (!doc) throw AppError.notFound("Schedule not found");
   if (permanent || doc.isDeleted) {
     await Schedule.deleteOne({ _id: doc._id });
+    emitScheduleUpdate(doc, "deleted");
     return { id: doc.id, deleted: true, permanent: true };
   }
   doc.isDeleted = true;
   await doc.save();
+  emitScheduleUpdate(doc, "deleted");
   return doc;
 };
 
@@ -304,8 +341,24 @@ export const bulkDeleteSchedules = async (body: unknown) => {
   const filter = bulkFilter(ids);
   if (isPermanent(body)) {
     const res = await Schedule.deleteMany(filter);
+    cache.invalidate(CACHE_NS);
+    void emitRealtimeEvent({
+      event: "realtime:update",
+      entityType: "Schedule",
+      action: "bulk_deleted",
+      targetRoles: ["admin", "vendor", "manager", "hr", "accountant"],
+      data: { ids, permanent: true },
+    });
     return { deletedCount: res.deletedCount, permanent: true };
   }
   const res = await Schedule.updateMany(filter, { isDeleted: true });
+  cache.invalidate(CACHE_NS);
+  void emitRealtimeEvent({
+    event: "realtime:update",
+    entityType: "Schedule",
+    action: "bulk_deleted",
+    targetRoles: ["admin", "vendor", "manager", "hr", "accountant"],
+    data: { ids, permanent: false },
+  });
   return { deletedCount: res.modifiedCount, permanent: false };
 };

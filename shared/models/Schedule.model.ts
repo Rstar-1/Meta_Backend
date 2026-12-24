@@ -29,6 +29,8 @@ const scheduleSchema = new Schema(
 
 aliasVirtual(scheduleSchema, "VendorBy", "vendorBy");
 scheduleSchema.index({ publishStatus: 1, scheduledAt: 1, isDeleted: 1 });
+scheduleSchema.index({ isDeleted: 1, role: 1, scheduledAt: -1, createdAt: -1 });
+scheduleSchema.index({ isDeleted: 1, scheduledAt: -1, createdAt: -1 });
 applySequentialId(scheduleSchema, "SCH", "schedules");
 
 export const Schedule = model("Schedule", scheduleSchema, "schedules");
